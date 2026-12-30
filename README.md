@@ -123,9 +123,11 @@ The tests need Node 26.15.1 or newer. They run real commands against a real Pi R
 
 ## Thanks
 
-To [pi-process-monitor](https://github.com/Fornace/pi-process-monitor) and the monitors of Ficus, whose rules on quiet,
-bounded and restart-safe watching this follows, and to
-[pi-roam-automation](https://github.com/badlogic/pi-roam-automation), whose structure it borrows.
+To [Ficus](https://github.com/ficushq/ficus) and its
+[background monitors](https://github.com/ficushq/ficus/blob/main/docs/wiki/agent-background-monitors.md), and to
+[pi-process-monitor](https://github.com/Fornace/pi-process-monitor), whose rules on quiet, bounded and restart-safe
+watching this follows; and to [pi-roam-automation](https://github.com/badlogic/pi-roam-automation), whose structure it
+borrows.
 
 ## License
 
