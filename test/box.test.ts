@@ -89,14 +89,34 @@ it("lists the running watches above the composer and opens one in place", BROWSE
 		// The answer is written in, letter by letter.
 		await new Promise((resolve) => setTimeout(resolve, SHOTS === undefined ? 0 : 1_500));
 		await shot(b, "2-wake");
-		// Another width lays the session out anew, its box closed.
+		// On a phone the box starts folded: no height of its own, a button beside Send with how many run.
 		await sharp(b, PHONE);
-		await b.wait(`document.querySelector("[data-monitor-details]") === null`);
+		await b.wait(`document.querySelector("[data-monitor-box]") === null`);
+		await b.wait(`document.querySelector("[data-composer-field] [data-monitor-unfold]") !== null`);
+		assert.equal(await b.evaluate(`document.querySelector("[data-monitor-unfold]").textContent`), "2");
+		await b.settled("[data-composer-field]");
+		await shot(b, "3-phone-folded");
+		await b.click("[data-monitor-unfold]");
+		await b.wait(`document.querySelectorAll('[data-monitor-line="running"]').length === 2`);
+		assert.equal(await b.evaluate(`document.querySelector("[data-monitor-unfold]")`), null);
+		await shot(b, "3-phone-lines");
+		const { height } = await b.box("[data-monitor-box]");
+		assert.ok(height <= 130, `two lines and the head are ${height} px high`);
 		await b.click(`[data-monitor-line]:last-child > button`);
 		await shows("ECONNREFUSED");
 		await b.settled("[data-monitor-log]");
-		await shot(b, "3-phone");
+		await shot(b, "3-phone-open");
 		await sharp(b, DESKTOP);
+		await b.click(`[data-monitor-line]:last-child > button`);
+
+		// Folded on a desktop too, which a page opened anew remembers.
+		await b.click("[data-monitor-fold]");
+		await b.wait(`document.querySelector("[data-monitor-box]") === null`);
+		await b.reload();
+		await b.wait(`document.querySelector("[data-monitor-unfold]") !== null`);
+		assert.equal(await b.evaluate(`document.querySelector("[data-monitor-box]")`), null);
+		await b.click("[data-monitor-unfold]");
+		await b.wait(`document.querySelectorAll('[data-monitor-line="running"]').length === 2`);
 		await b.click(`[data-monitor-line]:last-child > button`);
 
 		// Stopped, the open one stays to be read until it is closed; then only the other is there.

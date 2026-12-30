@@ -1,27 +1,37 @@
 // The box above a session's composer: its running watches, one line each (over a subagent's composer that one's own, over
 // the main one all of them, a subagent's with its name), drawn as the conversation's other quiet cards.
 // A press on a line opens that watch in place (`watch-details.tsx`): its status, its command and its log so far; the
-// one open stays when it ends, until it is closed. A press on the head folds the box to its one line. Nothing shows
-// while nothing runs.
+// one open stays when it ends, until it is closed. A press on the head folds the box away whole: a button beside Send
+// with how many run brings it back. In a narrow page it starts folded. Nothing shows while nothing runs.
 //
 // Pi Roam has no place for a part there, so the box comes with the composer: `SessionComposer`'s implementation wrapped,
 // the one found before this plugin's own takes its place.
 
-import type { SessionId } from "@earendil-works/pi-roam/v1";
+import { oneOf, type SessionId } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import {
+	ChevronRightIcon,
 	Components,
 	componentOf,
 	ErrorLine,
 	ExpandMoreIcon,
+	MonitoringIcon,
+	plugin,
 	useMessages,
+	useNarrowViewport,
+	usePageSlot,
 	useRegistry,
 	useSelection,
 	useThing,
 } from "@earendil-works/pi-roam/v1/web";
 import type { ComponentEntry } from "@earendil-works/pi-roam/v1/web/kit";
 import { useSessionAgent } from "@earendil-works/pi-roam/v1/web/sessions";
-import { SessionComposer, type SessionComposerProps, WorkingMark } from "@earendil-works/pi-roam/v1/web/transcript";
+import {
+	type ComposerButtonProps,
+	SessionComposer,
+	type SessionComposerProps,
+	WorkingMark,
+} from "@earendil-works/pi-roam/v1/web/transcript";
 import { type ComponentType, useEffect, useId, useState } from "react";
 import { Watches, type WatchId, WatchKind, type WatchSummary } from "./contract.ts";
 import { messages } from "./messages.ts";
@@ -58,59 +68,105 @@ function boxed(BuiltIn: ComponentType<SessionComposerProps>): ComponentEntry {
 
 const MAIN = ["main"] as const;
 
-/** The box over `conversation`'s composer: a subagent's own watches; over the main one's all of the session's. */
-function MonitorBox({ session, conversation }: SessionComposerProps) {
-	const agent = useSessionAgent(session, MAIN);
-	if (agent.kind !== "ready") return null;
-	return <Box session={session} subagent={agent.held.data.main === conversation ? undefined : conversation} />;
+/** Whether the box shows, kept per person on this device: until they choose, it does where there is room for it. */
+const Shows = plugin("noahsaso.monitor").pageSlot<"auto" | "open" | "folded">("box", {
+	initial: "auto",
+	stored: { version: 1, schema: oneOf("auto", "open", "folded") },
+});
+
+/** Whether the box is folded into its button, and the choice of it. */
+function useFolded(): readonly [folded: boolean, fold: (folded: boolean) => void] {
+	const [shows, choose] = usePageSlot(Shows);
+	const narrow = useNarrowViewport();
+	return [shows === "auto" ? narrow : shows === "folded", (folded) => choose(folded ? "folded" : "open")];
 }
 
 /** A watch as the box lists it. */
 type Line = { readonly watch: WatchId; readonly name: string; readonly summary: WatchSummary };
 
-function Box({ session, subagent }: { readonly session: SessionId; readonly subagent: ConversationKey | undefined }) {
-	const { t } = useMessages(messages);
+/** The watches that belong over a composer, and whether it is the main conversation's; none while they load. */
+type Lines = { readonly lines: readonly Line[]; readonly main: boolean };
+
+/** What belongs over `conversation`'s composer: a subagent's own watches; over the main one's all of the session's. */
+function useLines(session: SessionId, conversation: ConversationKey): Lines | undefined {
+	const agent = useSessionAgent(session, MAIN);
 	const listed = useSelection(Watches, { workspace: session });
-	const [folded, setFolded] = useState(false);
-	const [open, setOpen] = useState<WatchId>();
-	const body = useId();
-	if (listed.kind !== "ready") return null;
+	if (agent.kind !== "ready" || listed.kind !== "ready") return undefined;
+	const main = agent.held.data.main === conversation;
 	const lines = listed.rows
 		.flatMap(({ row, name, summary }): Line[] =>
 			// Cast: the Selection's rows are watches, their summaries the kind's.
 			summary === null ? [] : [{ watch: row as unknown as WatchId, name, summary: summary as WatchSummary }],
 		)
-		.filter(({ summary }) => subagent === undefined || summary.conversation === subagent);
-	const running = lines.filter(({ summary }) => summary.standing === "running");
-	const shown = lines.filter(({ watch, summary }) => summary.standing === "running" || watch === open);
+		.filter(({ summary }) => main || summary.conversation === conversation);
+	return { lines, main };
+}
+
+const isRunning = ({ summary }: Line) => summary.standing === "running";
+
+/** The box, while it isn't folded. */
+function MonitorBox({ session, conversation }: SessionComposerProps) {
+	const { t } = useMessages(messages);
+	const listed = useLines(session, conversation);
+	const [folded, fold] = useFolded();
+	const [open, setOpen] = useState<WatchId>();
+	if (folded || listed === undefined) return null;
+	const { lines, main } = listed;
+	const shown = lines.filter((line) => isRunning(line) || line.watch === open);
 	if (shown.length === 0) return null;
 	return (
 		<section aria-label={t("boxTitle")} className={styles.box} data-monitor-box="">
 			<button
-				aria-controls={body}
-				aria-expanded={!folded}
+				aria-label={t("fold")}
 				className={styles.head}
-				onClick={() => setFolded(!folded)}
+				data-monitor-fold=""
+				onClick={() => fold(true)}
 				type="button"
 			>
 				<span className={styles.title}>{t("boxTitle")}</span>
-				<span className={styles.count}>{t("active", running.length)}</span>
+				<span className={styles.count}>{t("active", lines.filter(isRunning).length)}</span>
+				<ExpandMoreIcon className={styles.chevron} />
 			</button>
-			<ul className={styles.lines} hidden={folded} id={body}>
-				{folded
-					? null
-					: shown.map((line) => (
-							<BoxLine
-								key={line.watch}
-								line={line}
-								onToggle={() => setOpen(open === line.watch ? undefined : line.watch)}
-								open={open === line.watch}
-								session={session}
-								whose={subagent === undefined}
-							/>
-						))}
+			<ul className={styles.lines}>
+				{shown.map((line) => (
+					<BoxLine
+						key={line.watch}
+						line={line}
+						onToggle={() => setOpen(open === line.watch ? undefined : line.watch)}
+						open={open === line.watch}
+						session={session}
+						whose={main}
+					/>
+				))}
 			</ul>
 		</section>
+	);
+}
+
+/** The folded box: a button beside Send with how many watches run, which brings it back. Nothing while none does. */
+export function MonitorButton({ where: { session, conversation } }: ComposerButtonProps) {
+	return session === undefined || conversation === undefined ? null : (
+		<FoldedBox conversation={conversation} session={session} />
+	);
+}
+
+function FoldedBox({ session, conversation }: { readonly session: SessionId; readonly conversation: ConversationKey }) {
+	const { t } = useMessages(messages);
+	const listed = useLines(session, conversation);
+	const [folded, fold] = useFolded();
+	const running = listed?.lines.filter(isRunning).length ?? 0;
+	if (!folded || running === 0) return null;
+	return (
+		<button
+			aria-label={t("unfold", running)}
+			className={styles.folded}
+			data-monitor-unfold=""
+			onClick={() => fold(false)}
+			type="button"
+		>
+			<MonitoringIcon />
+			<span>{running}</span>
+		</button>
 	);
 }
 
@@ -149,7 +205,7 @@ function BoxLine({
 					<SubagentName conversation={summary.conversation} session={session} />
 				) : null}
 				<span className={styles.kind}>{kindText(summary.kind, t)}</span>
-				<ExpandMoreIcon className={styles.chevron} />
+				<ChevronRightIcon className={styles.chevron} />
 			</button>
 			<div hidden={!open} id={details}>
 				{open ? <OpenWatch session={session} watch={watch} /> : null}

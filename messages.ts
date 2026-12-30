@@ -10,6 +10,8 @@ export const messages = monitorPlugin.messages({
 		// The box above the composer.
 		boxTitle: "Monitors",
 		active: (count: number) => `${count} active`,
+		fold: "Hide monitors",
+		unfold: (count: number) => `Show monitors, ${count} active`,
 		// How one looks.
 		follow: "Following",
 		checking: "Checking",
@@ -76,6 +78,8 @@ export const messages = monitorPlugin.messages({
 		tickEdit: "Stoppen",
 		boxTitle: "Monitore",
 		active: (count: number) => `${count} aktiv`,
+		fold: "Monitore ausblenden",
+		unfold: (count: number) => `Monitore anzeigen, ${count} aktiv`,
 		follow: "Folgt",
 		checking: "Prüft",
 		pr: "Pull Request",

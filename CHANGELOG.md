@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.4.0]
+
+### Added
+
+- **The box can be hidden whole**: a press on its head leaves a small button beside Send with the number of active
+  monitors, which brings it back. The choice is kept on each device. On a phone the box starts hidden.
+
+### Changed
+
+- The box is about half as high on a phone and in a narrow pane: lower lines, the names with more room, the details over
+  its whole width.
+
 ## [0.3.0]
 
 ### Added

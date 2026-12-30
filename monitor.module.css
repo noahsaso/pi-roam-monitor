@@ -34,7 +34,6 @@
 }
 
 .head {
-	justify-content: space-between;
 	color: var(--semantic-color-text-secondary);
 	font: var(--semantic-typography-ui-tertiary);
 }
@@ -45,11 +44,13 @@
 
 .count {
 	flex: none;
+	margin-inline-start: auto;
 	font-variant-numeric: tabular-nums;
 }
 
 .head:focus-visible,
 .opener:focus-visible,
+.folded:focus-visible,
 .stop:focus-visible,
 .link:focus-visible,
 .log:focus-visible {
@@ -58,6 +59,7 @@
 }
 
 @media (hover: hover) {
+	.head:hover,
 	.opener:hover {
 		background: var(--semantic-color-background-fill-ghost-neutral-hover);
 	}
@@ -135,7 +137,7 @@
 }
 
 .opener[aria-expanded="true"] .chevron {
-	transform: rotate(180deg);
+	transform: rotate(90deg);
 }
 
 /* In the box, the details stand under the name, past the mark's column. */
@@ -240,10 +242,89 @@
 	}
 }
 
+/* Folded, the box is a button beside Send, as high as the others there: its icon and how many run. */
+.folded {
+	position: relative;
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: 0.25rem;
+	min-block-size: var(--semantic-dimension-size-medium);
+	margin: 0;
+	padding: 0 0.375rem;
+	border: 0;
+	border-radius: var(--semantic-dimension-radius-small);
+	background: none;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+	font-variant-numeric: tabular-nums;
+	cursor: pointer;
+}
+
+.folded svg {
+	inline-size: var(--semantic-dimension-size-icon);
+	block-size: var(--semantic-dimension-size-icon);
+}
+
+@media (hover: hover) {
+	.folded:hover {
+		background: var(--semantic-color-background-fill-ghost-neutral-hover);
+		color: var(--semantic-color-text-primary);
+	}
+}
+
+/* A finger's target is an unseen area around it. */
 @media (pointer: coarse) {
-	.head,
+	.folded::after {
+		content: "";
+		position: absolute;
+		inset-block: calc((var(--semantic-dimension-size-x-large) - 100%) / -2);
+		inset-inline: 0;
+	}
+}
+
+/* Under a finger the lines are taller; the box stays low, as it takes its height from the conversation. */
+@media (pointer: coarse) {
+	.head {
+		min-block-size: 2.25rem;
+	}
+
 	.opener {
-		min-block-size: var(--semantic-dimension-size-x-large);
+		min-block-size: 2.5rem;
+	}
+}
+
+/*
+ * A narrow conversation (the column's own bound, as the transcript's dock asks it): the names get the room, how each
+ * looks is said once it is open, and the details use the card's whole width.
+ */
+@container (inline-size <= 42rem) {
+	.box {
+		padding: 0.125rem;
+	}
+
+	.line .kind {
+		display: none;
+	}
+
+	.whose {
+		max-inline-size: 45%;
+	}
+
+	.line .details {
+		padding-inline-start: 0.625rem;
+	}
+
+	.fact {
+		grid-template-columns: 5rem minmax(0, 1fr);
+	}
+
+	.lines {
+		max-block-size: min(20rem, 40dvh);
+	}
+
+	.log {
+		max-block-size: 8rem;
 	}
 }
 
