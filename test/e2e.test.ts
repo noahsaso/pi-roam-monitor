@@ -346,25 +346,39 @@ it("ends at its time limit and says so; one without a limit goes on", async () =
 	});
 });
 
-it("goes on with the watches 0.1.0 started", async () => {
-	const old = await pluginAt("v0.1.0");
-	const { t: unused } = world;
-	await unused.close(context);
-	const t = await testServer({ plugins: [old, TEST_MODEL_PROVIDER] }, context);
-	world = { t, owner: await machineOwner(t, context), pi: await piOf(t) };
-	await writeFile(join(folder, "app.log"), "");
-	const session = await watching("follow", { name: "Log", command: "echo $$ > pid; exec tail -n 0 -F app.log" });
-	const pid = await pidIn("pid");
-	// The old server's answer: this version's contract can't read it there.
-	const ends = /"ends":"([^"]+)"/.exec(await saidOf(world, session, "Started."))![1]!;
-	const watch = await watchNamed(world, session, "Log");
-	await t.stop(context);
-	world = { ...world, t: await testServer({ plugins: [plugin, TEST_MODEL_PROVIDER], dataDir: t.dataDir }, context) };
-	await toldOf(session, "after the update");
-	assert.ok(runs(pid), "the same program");
-	await onWatch(world, session, watch, async (ref, ctx) => {
-		const { standing, restart, endsAt } = await until(ref.watch, () => true, ctx);
-		assert.deepEqual([standing, restart, endsAt], ["running", false, Date.parse(ends)]);
+for (const version of ["0.1.0", "0.2.0"])
+	it(`goes on with the watches ${version} started, waking the main conversation`, async () => {
+		const old = await pluginAt(`v${version}`);
+		await world.t.close(context);
+		const t = await testServer({ plugins: [old, TEST_MODEL_PROVIDER] }, context);
+		world = { t, owner: await machineOwner(t, context), pi: await piOf(t) };
+		await writeFile(join(folder, "app.log"), "");
+		await writeFile(join(folder, "state"), "one\n");
+		const cwd = JSON.stringify(folder);
+		await sessionsAnswer(world, [
+			script(
+				`await ${TOOLS}check({ name: 'State', cwd: ${cwd}, command: 'cat state', every: 10 });\n` +
+					`return await ${TOOLS}follow({ name: 'Log', cwd: ${cwd}, command: 'echo $$ > pid; exec tail -n 0 -F app.log' });`,
+			),
+			"Started.",
+			"Woken.",
+		]);
+		const session = await newSession(world, "Desk");
+		await say(world, session, "Watch both");
+		// The old server's answer: this version's contract can't read it there.
+		const ends = /"ends":"([^"]+)"/.exec(await saidOf(world, session, "Started."))![1]!;
+		const pid = await pidIn("pid");
+		const watch = await watchNamed(world, session, "Log");
+		await t.stop(context);
+		await writeFile(join(folder, "state"), "two\n");
+		const next = await testServer({ plugins: [plugin, TEST_MODEL_PROVIDER], dataDir: t.dataDir }, context);
+		world = { ...world, t: next };
+		await wakesOf(world, session, (texts) => texts.join().includes("+ two"), "the check's change");
+		await toldOf(session, "after the update");
+		assert.ok(runs(pid), "the same program");
+		await onWatch(world, session, watch, async (ref, ctx) => {
+			const { standing, conversation, endsAt } = await until(ref.watch, () => true, ctx);
+			assert.deepEqual([standing, conversation, endsAt], ["running", "", Date.parse(ends)]);
+		});
+		await rm(old, { recursive: true, force: true });
 	});
-	await rm(old, { recursive: true, force: true });
-});

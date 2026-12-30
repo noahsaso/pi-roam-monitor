@@ -10,8 +10,12 @@ import { standingText } from "./watch-details.tsx";
 
 /** The message (see the file's head). */
 export function WokeMessage({ entry }: EntryRendererProps<WokeData>) {
+	const { t } = useMessages(messages);
 	return (
 		<div className={styles.woke} data-monitor-woke="">
+			{entry.data.subagent === undefined ? null : (
+				<span className={styles.left}>{t("instead", entry.data.subagent)}</span>
+			)}
 			{entry.data.told.map((told, at) => (
 				<ToldLines key={`${String(at)}`} told={told} />
 			))}
@@ -26,7 +30,7 @@ function ToldLines({ told }: { readonly told: Told }) {
 		<>
 			{failing === "" ? null : <span>{t("failing", failing)}</span>}
 			{note === undefined ? null : <span>{t(note)}</span>}
-			{standing === "running" ? null : <span>{standingText(told, t)}</span>}
+			{standing === "running" || note === "byMain" ? null : <span>{standingText(told, t)}</span>}
 			{left === 0 ? null : <span className={styles.left}>{t("linesLeft", left)}</span>}
 			{lines.length === 0 ? null : <pre className={styles.said}>{lines.join("\n")}</pre>}
 		</>

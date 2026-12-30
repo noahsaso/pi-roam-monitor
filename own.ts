@@ -16,7 +16,7 @@ import {
 	str,
 	union,
 } from "@earendil-works/pi-roam/v1";
-import { LocationInput } from "@earendil-works/pi-roam/v1/harness";
+import { ConversationKey, LocationInput } from "@earendil-works/pi-roam/v1/harness";
 import { Standing, WatchId, WatchKindName } from "./contract.ts";
 import { COMMAND_MAX, EVERY_MAX, EVERY_MIN, HOURS_MAX, NAME_MAX, NO_LIMIT, PATTERN_MAX } from "./limits.ts";
 import { monitorPlugin } from "./plugin.ts";
@@ -34,14 +34,34 @@ const AGENT_WATCH = {
 	wakes: described(int(), "How often it woke you."),
 };
 
+/** The subagent a watch wakes, as the agents see it. */
+const SUBAGENT = {
+	subagent: described(union([str(), nul()]), "The subagent that started it and is woken; null: the main agent."),
+};
+
 /** A watch as the agents see it. */
-export const AgentWatch = obj(AGENT_WATCH);
+export const AgentWatch = obj({ ...AGENT_WATCH, ...SUBAGENT });
 
 /** A watch as the agents see it (see `AgentWatch`). */
 export type AgentWatch = Static<typeof AgentWatch>;
 
 /** A watch with what it printed lately. */
-export const AgentOutput = obj({ ...AGENT_WATCH, output: str() });
+export const AgentOutput = obj({ ...AGENT_WATCH, ...SUBAGENT, output: str() });
+
+/** The conversation a watch wakes, as the server knows it (`""`: the main one); the worker names its subagent. */
+const WAKES = { conversation: str() };
+
+/** A watch as the server answers it. */
+export const ServedWatch = obj({ ...AGENT_WATCH, ...WAKES });
+
+/** A watch as the server answers it (see `ServedWatch`). */
+export type ServedWatch = Static<typeof ServedWatch>;
+
+/** A watch with what it printed lately, as the server answers it. */
+const ServedOutput = obj({ ...AGENT_WATCH, ...WAKES, output: str() });
+
+/** The conversation that calls: a subagent's; left out: the main one. */
+const CALLER = { conversation: opt(ConversationKey) };
 
 /** A new watch as the tools ask for it. */
 export const NewWatch = obj({
@@ -54,24 +74,26 @@ export const NewWatch = obj({
 	every: opt(int({ min: EVERY_MIN, max: EVERY_MAX })),
 	hours: opt(int({ min: NO_LIMIT, max: HOURS_MAX })),
 	restart: opt(bool()),
+	...CALLER,
 });
 
-const One = obj({ watch: WatchId });
+const One = obj({ watch: WatchId, ...CALLER });
 
 /**
  * The watches living in the calling session, for its own worker alone (the agents' tools), each act done as those
- * agents. Another session's is refused as unknown. `stop` removes the watch; a running one ends without a word.
+ * agents. Another session's is refused as unknown, and to a subagent another conversation's. `stop` removes the watch, a
+ * running one without a word; a subagent's that the main agent stops ends and stays, as that subagent is told.
  */
 export const MonitorAgents = monitorPlugin.remote("agents", {
-	version: 2,
+	version: 3,
 	params: {},
 	hostAddress: () => Server(),
 	admission: obj({ session: SessionId }),
 	state: {},
 	methods: {
-		start: method(NewWatch, AgentOutput),
-		list: method(obj({}), obj({ watches: arr(AgentWatch) })),
-		read: method(One, AgentOutput),
+		start: method(NewWatch, ServedOutput),
+		list: method(obj(CALLER), obj({ watches: arr(ServedWatch) })),
+		read: method(One, ServedOutput),
 		stop: method(One, nul()),
 	},
 });

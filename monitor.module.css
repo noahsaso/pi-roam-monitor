@@ -51,6 +51,7 @@
 .head:focus-visible,
 .opener:focus-visible,
 .stop:focus-visible,
+.link:focus-visible,
 .log:focus-visible {
 	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
 	outline-offset: 0;
@@ -91,6 +92,32 @@
 
 .line:not([data-monitor-line="running"]) .name {
 	color: var(--semantic-color-text-secondary);
+}
+
+/* Whose watch it is: a small mark in the line, cut before the watch's own name is. */
+.whose {
+	flex: 0 1 auto;
+	max-inline-size: 40%;
+	min-inline-size: 0;
+	padding-inline: 0.375rem;
+	overflow: hidden;
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-fill-secondary);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* A subagent's name that opens it. */
+.link {
+	margin: 0;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--semantic-color-text-link, inherit);
+	font: inherit;
+	cursor: pointer;
 }
 
 .kind {

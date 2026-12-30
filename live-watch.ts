@@ -10,8 +10,11 @@ import { lastOf } from "./lines.ts";
 import type { StoredWatch } from "./store.ts";
 import { isTold, toldOf } from "./wake-text.ts";
 
-/** How a message went: sent, or why there is nobody to send it to: its thing is gone, or its session is not its own. */
-export type Sent = "sent" | "gone" | "archived" | "moved";
+/**
+ * How a message went: sent, or why the watch has nobody to wake: its thing is gone, its session is archived or no longer
+ * its own, or its subagent was archived (`unowned`: the main agent was told instead).
+ */
+export type Sent = "sent" | "gone" | "archived" | "moved" | "unowned";
 
 /** What a running watch needs of the store. */
 export type WatchDeps = {
@@ -19,7 +22,7 @@ export type WatchDeps = {
 	readonly ctx: Ctx<PiRoamPrincipal>;
 	/** Changes watch `watch`'s row; none once it has none. */
 	readonly commit: (watch: WatchId, change: Partial<StoredWatch>) => Promise<StoredWatch | undefined>;
-	/** Sends `row`'s outbox to its session's agent. */
+	/** Sends `row`'s outbox to the agent it wakes. */
 	readonly send: (row: StoredWatch) => Promise<Sent>;
 	/** Kills `row`'s program and forgets its kept output; nothing for one without. */
 	readonly closeProgram: (row: StoredWatch) => Promise<void>;
@@ -128,14 +131,27 @@ export class LiveWatch {
 		change: Partial<StoredWatch> = {},
 		note?: Told["note"],
 	): Promise<void> {
+		if (!isTold(standing)) return this.#quit(standing);
 		if (!this.#letGo()) return this.#line;
 		return this.#next(async () => {
 			const { exitCode = -1 } = change;
-			if (isTold(standing)) await this.#tell(toldOf(lines, { standing, exitCode, note }), { ...change, standing });
-			else await this.#commit({ ...change, standing, output: this.#log() });
-			await this.#deps.closeProgram(this.row);
-			this.#deps.ended(this.row.watch);
+			await this.#tell(toldOf(lines, { standing, exitCode, note }), { ...change, standing });
+			await this.#close();
 		});
+	}
+
+	/** Ends it as `standing`, in its turn, without a word: nobody is there to hear it, or it was said already. */
+	#quit(standing: Standing): Promise<void> {
+		if (!this.#letGo()) return this.#line;
+		return this.#next(async () => {
+			await this.#commit({ standing, output: this.#log() });
+			await this.#close();
+		});
+	}
+
+	async #close(): Promise<void> {
+		await this.#deps.closeProgram(this.row);
+		this.#deps.ended(this.row.watch);
 	}
 
 	/** Lets it go here, its program and its row as they are: the server stops, or its thing is gone. */
@@ -198,8 +214,7 @@ export class LiveWatch {
 			}
 			if (sent === "gone") return;
 			await this.#commit({ outbox: "" });
-			// Nobody to wake: it ends, in its turn, without a word.
-			if (sent !== "sent") void this.end(sent);
+			if (sent !== "sent") void this.#quit(sent);
 			return;
 		}
 	}

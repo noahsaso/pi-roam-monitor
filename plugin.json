@@ -1,7 +1,7 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
 	"name": "noahsaso.monitor",
-	"version": "0.2.0",
+	"version": "0.3.0",
 	"title": "Monitor",
 	"description": "Watches for agents: follow a command's output or a log, check a command or a GitHub pull request for changes, and wake the session's agent when something happens.",
 	"icon": "monitoring",

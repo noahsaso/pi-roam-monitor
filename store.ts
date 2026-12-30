@@ -34,7 +34,7 @@ import {
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
-import type { Location } from "@earendil-works/pi-roam/v1/harness";
+import type { ConversationKey, Location } from "@earendil-works/pi-roam/v1/harness";
 import { placedFolder, ServerRuntime, setRowFacts, ThingKinds, Things } from "@earendil-works/pi-roam/v1/server";
 import {
 	type KeptTerminals,
@@ -44,7 +44,7 @@ import {
 	machineAvailable,
 	reachMachine,
 } from "@earendil-works/pi-roam/v1/server/environments";
-import { SAID_MAX, SessionControl } from "@earendil-works/pi-roam/v1/sessions";
+import { ConversationChoice, SAID_MAX, SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	type Standing,
 	WatchId,
@@ -56,7 +56,16 @@ import {
 } from "./contract.ts";
 import { codeOf, followAgain, startFollowing } from "./follow.ts";
 import { pullRequestOf, pullRequestText } from "./github.ts";
-import { EVERY_DEFAULT, HOURS_DEFAULT, NO_LIMIT, PR_HOURS_DEFAULT, paced, RUNNING_MAX, SWEEP_MS } from "./limits.ts";
+import {
+	EVERY_DEFAULT,
+	HOURS_DEFAULT,
+	NO_LIMIT,
+	PR_HOURS_DEFAULT,
+	paced,
+	RUNNING_MAX,
+	SESSION_RUNNING_MAX,
+	SWEEP_MS,
+} from "./limits.ts";
 import { filterOf, patternOf } from "./lines.ts";
 import { LiveWatch, type Sent, untold, type WatchDeps } from "./live-watch.ts";
 import { messages } from "./messages.ts";
@@ -64,7 +73,7 @@ import { type Seen, type WatchRow, WatchStore } from "./own.server.ts";
 import { monitorPlugin } from "./plugin.ts";
 import { findPullRequest, look } from "./probe.ts";
 import { repeat } from "./repeat.ts";
-import { wakeText } from "./wake-text.ts";
+import { ANSWER_STAYS, type Reader, wakeText } from "./wake-text.ts";
 
 /** One row per watch as 0.1.0 kept it; `kept`: its kept terminal's id (`""`: none). */
 const RowsV1 = monitorPlugin.table("watches", {
@@ -98,7 +107,10 @@ const RowsV1 = monitorPlugin.table("watches", {
 });
 
 /** Version 2: whether a followed command runs again once it is lost; an `endsAt` of 0 is no time limit. */
-const Rows = evolveTable(RowsV1, (t) => t.add("restart", bool({ default: false })));
+const RowsV2 = evolveTable(RowsV1, (t) => t.add("restart", bool({ default: false })));
+
+/** Version 3: the conversation it wakes (a subagent's key; `""`: the main one, as every watch before did). */
+const Rows = evolveTable(RowsV2, (t) => t.add("conversation", str({ default: "" })));
 
 /** A watch as the store keeps it. */
 export type StoredWatch = WatchRow & {
@@ -198,7 +210,22 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			}
 		};
 
-		/** Sends `row`'s outbox to its session's agent, as the plugin. */
+		/** Subagent `conversation` of session `session`: its name (`null`: there is none), and whether it is archived. */
+		const subagentOf = async (session: WorkspaceId, conversation: string, ctx: Ctx<PiRoamPrincipal>) => {
+			// Cast: a row holds only a key its make checked.
+			const key = conversation as ConversationKey;
+			const choice = await ctx.get(ConversationChoice, { session: sessionOf(session), conversation: key });
+			try {
+				return { name: choice.name.value, archived: choice.archived.value };
+			} finally {
+				choice.release();
+			}
+		};
+
+		/**
+		 * Sends `row`'s outbox to the conversation it wakes, as the plugin. A subagent that was archived is not woken (that
+		 * would bring it back): the main agent is told instead, and that the watch has ended.
+		 */
 		const send = (row: StoredWatch, ctx: Ctx<PiRoamPrincipal>): Promise<Sent> =>
 			runtime.value.host.root(async (root): Promise<Sent> => {
 				const name = await (await root.get(Things, {})).nameOf({ thing: row.watch }, root);
@@ -206,22 +233,38 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				const place = await placeOf(row.watch, root);
 				if (place === undefined) return "archived";
 				if (place !== row.session) return "moved";
+				const subagent =
+					row.conversation === "" ? undefined : await subagentOf(row.session, row.conversation, root);
+				const instead = subagent !== undefined && (subagent.archived || row.standing === "unowned");
+				const reader: Reader =
+					subagent === undefined
+						? { kind: "main" }
+						: instead
+							? { kind: "instead", name: subagent.name ?? "" }
+							: { kind: "subagent" };
 				const told = untold(row.outbox);
+				const ends = instead && row.standing === "running";
+				// The last thing told says that it ended with its subagent.
+				if (ends) told.push({ ...told.pop()!, standing: "unowned" });
+				const texts = told.map((each) => wakeText({ ...row, name }, each, reader));
+				if (reader.kind === "subagent") texts.push(ANSWER_STAYS);
 				await (await root.get(SessionControl, { session: sessionOf(row.session) })).send(
 					{
-						text: told
-							.map((each) => wakeText({ ...row, name }, each))
-							.join("\n\n")
-							.slice(-SAID_MAX),
-						entry: { kind: Woke.kind, data: { told } },
+						// Cast: as `subagentOf`'s.
+						...(reader.kind === "subagent" ? { conversation: row.conversation as ConversationKey } : {}),
+						text: texts.join("\n\n").slice(-SAID_MAX),
+						entry: {
+							kind: Woke.kind,
+							data: { told, ...(reader.kind === "instead" ? { subagent: reader.name } : {}) },
+						},
 						author: { kind: "plugin", plugin: monitorPlugin.name, name: `Monitor: ${name}` },
 						requestId: `monitor:${row.watch}:${row.sent}`,
-						// The agent hears it at its next step, not only once its work is done.
-						whenBusy: "steer",
+						// The agent hears it at its next step, not only once its work is done; what isn't its own can wait.
+						whenBusy: reader.kind === "instead" ? "followUp" : "steer",
 					},
 					root,
 				);
-				return "sent";
+				return ends ? "unowned" : "sent";
 			}, ctx);
 
 		/** Publishes how `row` stands to the lists. */
@@ -301,7 +344,24 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 		/** The watches whose machine the agents might not use as the last sweep looked. */
 		const refused = new WeakSet<LiveWatch>();
 
-		/** Ends the watches nobody else ends: their time is up, their session archived, the agents' right gone. */
+		/** The watches whose subagent wasn't found as the last sweep looked. */
+		const missing = new WeakSet<LiveWatch>();
+
+		/** Whether the subagent `live` wakes was archived, or is gone (twice in a row, as `refused`). */
+		const unowned = async (live: LiveWatch, ctx: Ctx<PiRoamPrincipal>): Promise<boolean> => {
+			const { session, conversation } = live.row;
+			if (conversation === "") return false;
+			const { name, archived } = await subagentOf(session, conversation, ctx);
+			if (archived) return true;
+			if (name !== null) missing.delete(live);
+			else if (missing.has(live)) return true;
+			else missing.add(live);
+			return false;
+		};
+
+		/**
+		 * Ends the watches nobody else ends: their time is up, their session or subagent archived, the agents' right gone.
+		 */
 		const sweep = async (ctx: Ctx<PiRoamPrincipal>): Promise<void> => {
 			const lives = [...running.value.lives.values()].filter((live) => live.row.stands && !live.over);
 			if (lives.length === 0) return;
@@ -312,6 +372,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				const { session, machine, endsAt } = live.row;
 				if (!there.has(session)) void live.end("archived");
 				else if (endsAt !== NO_LIMIT && endsAt <= Date.now()) void live.end("expired");
+				else if (await unowned(live, ctx)) void live.end("unowned");
 				else {
 					const agents = { kind: "agent", session: sessionOf(session) } as const;
 					const available = machineAvailable(agents, await machineAnswer(things, session, machine, agents, ctx));
@@ -403,6 +464,14 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				const ctx = await started;
 				const { host, folder } = await placed(session, location, callCtx);
 				const command = kind === "pr" ? await pullRequest(host, asked.command, folder, callCtx) : asked.command;
+				const { conversation = "" } = asked;
+				if (conversation !== "") {
+					const subagent = await runtime.value.host.root(
+						(root) => subagentOf(session, conversation, root),
+						callCtx,
+					);
+					if (subagent.name === null || subagent.archived) throw NO_SUBAGENT;
+				}
 				const now = epochNow();
 				const hours = asked.hours ?? (kind === "pr" ? PR_HOURS_DEFAULT : HOURS_DEFAULT);
 				const seen = kind === "follow" ? "" : await firstLook(host, kind, command, folder, until, callCtx);
@@ -431,15 +500,20 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					wakes: 0,
 					wokeAt: epochOf(0),
 					restart: kind === "follow" && asked.restart === true,
+					conversation,
 				};
 				await self.tx(async (tx) => {
-					let others = 0;
-					for await (const _ of tx.rows(
+					let own = 0;
+					let all = 0;
+					for await (const other of tx.rows(
 						rows,
 						query(Rows).where((row) => and(eq(row.session, session), eq(row.standing, "running"))),
-					))
-						others++;
-					if (others >= RUNNING_MAX) throw TOO_MANY;
+					)) {
+						all++;
+						if (other.conversation === conversation) own++;
+					}
+					if (own >= RUNNING_MAX) throw TOO_MANY;
+					if (all >= SESSION_RUNNING_MAX) throw TOO_MANY_IN_SESSION;
 					tx.put(rows, row);
 				}, callCtx);
 				const live = new LiveWatch(row, depsOf(ctx));
@@ -463,8 +537,9 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				void started.then((own) => publish(row, own));
 				return null;
 			},
-			stop: async ({ watch }) => {
-				await running.value.lives.get(watch)?.end("stopped");
+			stop: async ({ watch, by }) => {
+				const live = running.value.lives.get(watch);
+				await live?.end("stopped", [], {}, by === "main" && live.row.conversation !== "" ? "byMain" : undefined);
 				return null;
 			},
 			clear: async ({ watch }, ctx) => {
@@ -539,17 +614,17 @@ async function placeOf(watch: WatchId, root: Ctx<PiRoamPrincipal>): Promise<Work
 }
 
 /** What lists show of `row`. */
-function summaryOf({ kind, standing }: StoredWatch): WatchSummary {
-	return { rank: standing === "running" ? 0 : 1, kind, standing };
+function summaryOf({ kind, standing, conversation }: StoredWatch): WatchSummary {
+	return { rank: standing === "running" ? 0 : 1, kind, standing, conversation };
 }
 
 /** A stored row as the store's readers get it. */
 function rowOf(row: StoredWatch): WatchRow {
 	const { watch, session, kind, command, folder, match, until, every } = row;
-	const { startedAt, endsAt, standing, exitCode, wakes, wokeAt, restart, output } = row;
+	const { startedAt, endsAt, standing, exitCode, wakes, wokeAt, restart, conversation, output } = row;
 	return {
 		...{ watch, session, kind, command, folder, match, until, every },
-		...{ startedAt, endsAt, standing, exitCode, wakes, wokeAt, restart, output },
+		...{ startedAt, endsAt, standing, exitCode, wakes, wokeAt, restart, conversation, output },
 	};
 }
 
@@ -559,9 +634,17 @@ function badPattern(pattern: string) {
 
 const TOO_MANY = invalid(
 	"args",
-	`monitor: this session runs ${RUNNING_MAX} watches already, the most it may: stop one first`,
+	`monitor: this conversation runs ${RUNNING_MAX} watches already, the most it may: stop one first`,
 	{ message: messages.message("tooMany", RUNNING_MAX) },
 );
+
+const TOO_MANY_IN_SESSION = invalid(
+	"args",
+	`monitor: this session's agents run ${SESSION_RUNNING_MAX} watches together, the most they may: stop one first`,
+	{ message: messages.message("tooManyInSession", SESSION_RUNNING_MAX) },
+);
+
+const NO_SUBAGENT = invalid("args", "monitor: a watch wakes a subagent of its session that is not archived");
 
 const NOT_KEPT = invalid("args", "monitor: this machine can't keep a program running (no pi-env daemon): use check");
 

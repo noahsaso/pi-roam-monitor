@@ -1,7 +1,7 @@
 // The monitor plugin on the page: the box above the composer (`monitor-box.tsx`), a watch's Settings face (it has no
 // view: opening one shows that), its tools kind's page, its texts.
 
-import { contribute, defineFacet, type InputOf, Translations } from "@earendil-works/pi-roam/v1";
+import { contribute, defineFacet, type InputOf, sessionOf, Translations } from "@earendil-works/pi-roam/v1";
 import {
 	CheckRow,
 	Components,
@@ -63,8 +63,8 @@ export default defineFacet((host, self) => {
 	});
 });
 
-function WatchSettings({ held }: ThingSettingsProps<typeof WatchKind, typeof DETAILS_READ>) {
-	return <WatchDetails held={held} />;
+function WatchSettings({ held, workspace }: ThingSettingsProps<typeof WatchKind, typeof DETAILS_READ>) {
+	return <WatchDetails held={held} session={sessionOf(workspace)} />;
 }
 
 /** Under "+ New": a watch is the agent's to start, so the form only says so. */

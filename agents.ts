@@ -20,10 +20,11 @@ import {
 	type WorkspaceId,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
+import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { type WatchId, WatchKind } from "./contract.ts";
-import { ENDED_KEPT, NO_LIMIT } from "./limits.ts";
+import { ENDED_KEPT, NO_LIMIT, SESSION_ENDED_KEPT } from "./limits.ts";
 import { type WatchRow, WatchStore } from "./own.server.ts";
-import { type AgentWatch, MonitorAgents } from "./own.ts";
+import { MonitorAgents, type ServedWatch } from "./own.ts";
 import { monitorPlugin } from "./plugin.ts";
 
 const NOT_WORKER: Admission<never> = deny("monitor: a session's agents only");
@@ -51,10 +52,15 @@ export function serveAgents(host: FacetHost<PiRoamPrincipal>): void {
 				});
 			};
 
-			const one = async (watch: WatchId, ctx: Ctx<PiRoamPrincipal>): Promise<Mine> => {
-				const found = (await mine(ctx)).find(({ row }) => row.watch === watch);
+			/** Watch `watch` as conversation `caller` may know it: a subagent its own, the main agent any. */
+			const one = async (
+				watch: WatchId,
+				caller: ConversationKey | undefined,
+				ctx: Ctx<PiRoamPrincipal>,
+			): Promise<Mine> => {
+				const found = visible(await mine(ctx), caller).find(({ row }) => row.watch === watch);
 				if (found === undefined)
-					throw invalid("args", `monitor: no watch ${watch} here (list shows this session's watches)`);
+					throw invalid("args", `monitor: no watch ${watch} here (list shows those you may read and stop)`);
 				return found;
 			};
 
@@ -65,8 +71,8 @@ export function serveAgents(host: FacetHost<PiRoamPrincipal>): void {
 			const remove = async (watch: WatchId, ctx: Ctx<PiRoamPrincipal>) =>
 				(await place("move", ctx)).removeThing({ thing: watch }, ctx);
 
-			const withOutput = async (watch: WatchId, ctx: Ctx<PiRoamPrincipal>) => {
-				const { row, name } = await one(watch, ctx);
+			const withOutput = async (watch: WatchId, caller: ConversationKey | undefined, ctx: Ctx<PiRoamPrincipal>) => {
+				const { row, name } = await one(watch, caller, ctx);
 				return { ...agentWatch({ row, name }), output: store.seen.value[watch]?.log ?? row.output };
 			};
 
@@ -75,16 +81,23 @@ export function serveAgents(host: FacetHost<PiRoamPrincipal>): void {
 					const { thing } = await (await place("make", ctx)).makeThing({ kind: WatchKind.name, name, input }, ctx);
 					// Cast: the thing just made of the kind.
 					const watch = thing as WatchId;
+					// Only so many ended ones stay listed: the calling conversation's, and all together.
 					const ended = (await mine(ctx)).filter(({ row }) => row.standing !== "running");
-					for (const { row } of ended.slice(0, Math.max(0, ended.length - ENDED_KEPT)))
-						await remove(row.watch, ctx);
-					return withOutput(watch, ctx);
+					const own = ended.filter(({ row }) => row.conversation === (input.conversation ?? ""));
+					const old = new Set([...oldest(own, ENDED_KEPT), ...oldest(ended, SESSION_ENDED_KEPT)]);
+					for (const { row } of old) await remove(row.watch, ctx);
+					return withOutput(watch, input.conversation, ctx);
 				},
-				list: async (_args, ctx) => ({ watches: (await mine(ctx)).map(agentWatch) }),
-				read: ({ watch }, ctx) => withOutput(watch, ctx),
-				stop: async ({ watch }, ctx) => {
-					await one(watch, ctx);
-					await remove(watch, ctx);
+				list: async ({ conversation }, ctx) => ({
+					watches: visible(await mine(ctx), conversation).map(agentWatch),
+				}),
+				read: ({ watch, conversation }, ctx) => withOutput(watch, conversation, ctx),
+				stop: async ({ watch, conversation }, ctx) => {
+					const { row } = await one(watch, conversation, ctx);
+					// The subagent waits for it: it has to hear that nothing comes any more.
+					if (row.standing === "running" && row.conversation !== (conversation ?? ""))
+						await store.stop({ watch, by: "main" }, ctx);
+					else await remove(watch, ctx);
 					return null;
 				},
 			};
@@ -96,6 +109,16 @@ export function serveAgents(host: FacetHost<PiRoamPrincipal>): void {
 	);
 }
 
+/** The watches of `all` conversation `caller` may know: a subagent's own; every one of the session for the main one. */
+function visible(all: readonly Mine[], caller: ConversationKey | undefined): readonly Mine[] {
+	return caller === undefined ? all : all.filter(({ row }) => row.conversation === caller);
+}
+
+/** The oldest of `ended` beyond the last `kept`. */
+function oldest(ended: readonly Mine[], kept: number): readonly Mine[] {
+	return ended.slice(0, Math.max(0, ended.length - kept));
+}
+
 /** Refuses agents their session gives no Editor's role. */
 function mayNot(): never {
 	throw forbidden(
@@ -104,7 +127,7 @@ function mayNot(): never {
 }
 
 /** A watch as the agents see it. */
-function agentWatch({ row, name }: Mine): AgentWatch {
+function agentWatch({ row, name }: Mine): ServedWatch {
 	return {
 		watch: row.watch,
 		name,
@@ -115,6 +138,7 @@ function agentWatch({ row, name }: Mine): AgentWatch {
 		started: new Date(row.startedAt).toISOString(),
 		ends: row.endsAt === NO_LIMIT ? null : new Date(row.endsAt).toISOString(),
 		restart: row.restart,
+		conversation: row.conversation,
 		wakes: row.wakes,
 	};
 }

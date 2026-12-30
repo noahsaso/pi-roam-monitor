@@ -10,13 +10,14 @@ import {
 	method,
 	nul,
 	obj,
+	oneOf,
 	opt,
 	queries,
 	type Static,
 	str,
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
-import { LocationInput } from "@earendil-works/pi-roam/v1/harness";
+import { ConversationKey, LocationInput } from "@earendil-works/pi-roam/v1/harness";
 import { Standing, WatchId, WatchKindName, WatchSees } from "./contract.ts";
 import { monitorPlugin } from "./plugin.ts";
 
@@ -37,6 +38,7 @@ export const WatchRow = obj({
 	wakes: int(),
 	wokeAt: EpochMs,
 	restart: bool(),
+	conversation: str(),
 	output: str(),
 });
 
@@ -53,7 +55,7 @@ const One = obj({ watch: WatchId });
  */
 export const WatchStore = monitorPlugin.local("store", {
 	// Nothing of it is stored: only this plugin holds it.
-	version: 2,
+	version: 3,
 	params: {},
 	members: {
 		rows: queries(WatchRow, { one: One }),
@@ -72,11 +74,12 @@ export const WatchStore = monitorPlugin.local("store", {
 				every: opt(int()),
 				hours: opt(int()),
 				restart: opt(bool()),
+				conversation: opt(ConversationKey),
 			}),
 			nul(),
 		),
 		stands: method(One, nul()),
-		stop: method(One, nul()),
+		stop: method(obj({ watch: WatchId, by: oneOf("person", "main") }), nul()),
 		clear: method(One, nul()),
 	},
 });

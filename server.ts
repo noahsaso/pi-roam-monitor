@@ -8,7 +8,16 @@ import { checkMachine, machineAnswer } from "@earendil-works/pi-roam/v1/server/e
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { serveAgents } from "./agents.ts";
-import { MONITOR_SWITCHES, MonitorToolsKind, Watches, WatchKind, type WatchSees, type WatchState } from "./contract.ts";
+import {
+	asV1,
+	asV2,
+	MONITOR_SWITCHES,
+	MonitorToolsKind,
+	Watches,
+	WatchKind,
+	type WatchSees,
+	type WatchState,
+} from "./contract.ts";
 import { messages } from "./messages.ts";
 import { type WatchRow, WatchStore } from "./own.server.ts";
 import { monitorPlugin } from "./plugin.ts";
@@ -33,11 +42,11 @@ export default defineFacet((host) => {
 						[store.seen, read],
 						([seen, { rows }]): WatchSees => seen[thing] ?? { log: rows[0]?.output ?? "", lookedAt: epochOf(0) },
 					),
-				stop: (_args, ctx) => store.stop({ watch: thing }, ctx),
+				stop: (_args, ctx) => store.stop({ watch: thing, by: "person" }, ctx),
 			};
 		},
-		// Pages opened with 0.1.0 read a watch without what came later.
-		accepts: { 1: { state: { watch: ({ restart: _restart, ...watch }) => watch } } },
+		// Pages opened with an older version read a watch without what came later.
+		accepts: { 1: { state: { watch: asV1 } }, 2: { state: { watch: asV2 } } },
 		/** Starts it before the commit that makes it: in a session only, by somebody who may run commands there. */
 		making: async ({ thing, workspace, input, by }, ctx) => {
 			if ((await ctx.get(WorkspaceKindOf, { workspace })).kind.value !== SessionWorkspace.name) throw NOT_A_SESSION;
@@ -79,6 +88,7 @@ const GONE: WatchState = {
 	wakes: 0,
 	wokeAt: epochOf(0),
 	restart: false,
+	conversation: "",
 };
 
 const NOT_A_SESSION = invalid("args", "monitor: a watch lives in a session, whose agent it wakes: make it there", {

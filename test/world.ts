@@ -19,7 +19,7 @@ import {
 	type WorkspaceId,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
-import { inputAuthor } from "@earendil-works/pi-roam/v1/harness";
+import { type ConversationKey, inputAuthor } from "@earendil-works/pi-roam/v1/harness";
 import { makeWorkspace, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
 import {
 	AgentConversation,
@@ -102,6 +102,15 @@ export async function sessionsAnswer(world: World, answers: readonly string[]): 
 	});
 }
 
+/** A code mode answer starting subagent `name` on a faux model of its own that answers `answers`. */
+export async function spawning(world: World, name: string, answers: readonly string[], more = ""): Promise<string> {
+	const { t, owner, pi } = world;
+	const made = { workspace: pi, by: owner, script: answers, name: `Faux ${name}` };
+	const model = { provider: await testModelProvider(t, made, context), model: "faux-1", thinking: "off" };
+	const args = JSON.stringify({ name, task: "Wait for it", model, tools: ["noahsaso__monitor__tools"] });
+	return script(`const thread = await tools.pi__subagents__tools__spawn(${args});\n${more}\nreturn thread;`);
+}
+
 /** A new session in Pi, made by the owner. */
 export function newSession({ t, owner, pi }: World, name: string): Promise<SessionId> {
 	return t.host.root(async (ctx) => {
@@ -120,11 +129,37 @@ export function placeOf(session: SessionId): WorkspaceId {
 	return session as unknown as WorkspaceId;
 }
 
-/** Session `session`'s main conversation. */
-async function mainFeed(session: SessionId, ctx: Ctx<PiRoamPrincipal>) {
+/** Session `session`'s agent thing. */
+async function agentOf(session: SessionId, ctx: Ctx<PiRoamPrincipal>) {
 	const things = await ctx.get(ThingsList, { workspace: placeOf(session), kind: AgentKind.name, from: "" });
 	const [row] = (await until(things.list, (list) => list.rows.length > 0, within("the agent's row", ctx))).rows;
-	const agent = await ctx.get(AgentKind.contract, { workspace: placeOf(session), thing: idOf(AgentKind, row!)! });
+	return ctx.get(AgentKind.contract, { workspace: placeOf(session), thing: idOf(AgentKind, row!)! });
+}
+
+/** The conversation of session `session`'s subagent named `name`, archived or not. */
+export function threadNamed(world: World, session: SessionId, name: string): Promise<ConversationKey> {
+	return asOwner(world, async (ctx) => {
+		const agent = withTicks(await agentOf(session, ctx), "read")!;
+		const { rows } = await until(
+			agent.subagents,
+			(list) => list.rows.some((row) => row.name === name),
+			within(`subagent ${name}`, ctx),
+		);
+		return rows.find((row) => row.name === name)!.conversation;
+	});
+}
+
+/** Archives subagent `conversation` of `session` as the owner. */
+export function archiveThread(world: World, session: SessionId, conversation: ConversationKey): Promise<void> {
+	return asOwner(world, async (ctx) => {
+		await withTicks(await agentOf(session, ctx), "archive")!.archiveAgent({ conversation, archived: true }, ctx);
+	});
+}
+
+/** Conversation `conversation` of session `session`; left out: its main one. */
+async function feedOf(session: SessionId, conversation: ConversationKey | undefined, ctx: Ctx<PiRoamPrincipal>) {
+	if (conversation !== undefined) return ctx.get(AgentConversation, { session, conversation });
+	const agent = await agentOf(session, ctx);
 	const main = (await until(agent.main, (key) => key !== null, within("the agent's main", ctx)))!;
 	return ctx.get(AgentConversation, { session, conversation: main });
 }
@@ -132,21 +167,22 @@ async function mainFeed(session: SessionId, ctx: Ctx<PiRoamPrincipal>) {
 /** Sends `text` to session `session`'s agent as the owner. */
 export function say(world: World, session: SessionId, text: string): Promise<void> {
 	return asOwner(world, async (ctx) => {
-		const feed = await mainFeed(session, ctx);
+		const feed = await feedOf(session, undefined, ctx);
 		await withTicks(feed, "send")!.submit({ parts: [text], whenBusy: "followUp", requestId: uuidv7() }, ctx);
 	});
 }
 
-/** Session `session`'s main conversation once `test` holds of its entries. */
+/** The entries of session `session`'s main conversation (or `conversation`) once `test` holds of them. */
 export function entriesOf(
 	world: World,
 	session: SessionId,
 	test: (entries: readonly EntryRecord[]) => boolean,
 	what: string,
+	conversation?: ConversationKey,
 ): Promise<readonly EntryRecord[]> {
 	return asOwner(world, async (ctx) => {
 		const view = (await until(
-			withTicks(await mainFeed(session, ctx), "read")!.view,
+			withTicks(await feedOf(session, conversation, ctx), "read")!.view,
 			(value) => test((value as ConversationView | null)?.entries ?? []),
 			within(what, ctx),
 		)) as ConversationView | null;
@@ -160,6 +196,7 @@ export async function wakesOf(
 	session: SessionId,
 	test: (texts: readonly string[]) => boolean,
 	what: string,
+	conversation?: ConversationKey,
 ): Promise<readonly string[]> {
 	const texts = (entries: readonly EntryRecord[]) =>
 		entries
@@ -168,13 +205,18 @@ export async function wakesOf(
 				return author?.kind === "plugin" && author.plugin === "noahsaso.monitor";
 			})
 			.map((entry) => JSON.stringify(entry.model).replaceAll("\\n", "\n").replaceAll('\\"', '"'));
-	return texts(await entriesOf(world, session, (entries) => test(texts(entries)), what));
+	return texts(await entriesOf(world, session, (entries) => test(texts(entries)), what, conversation));
 }
 
 /** Session `session`'s conversation as one text, once it says `words`. */
-export async function saidOf(world: World, session: SessionId, words: string): Promise<string> {
+export async function saidOf(
+	world: World,
+	session: SessionId,
+	words: string,
+	conversation?: ConversationKey,
+): Promise<string> {
 	const text = (entries: readonly EntryRecord[]) => JSON.stringify(entries).replaceAll("\\", "");
-	return text(await entriesOf(world, session, (entries) => text(entries).includes(words), words));
+	return text(await entriesOf(world, session, (entries) => text(entries).includes(words), words, conversation));
 }
 
 /** The watch named `name` in `session`, once it is there. */

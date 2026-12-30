@@ -45,6 +45,14 @@ On a phone:
 
 A wake-up is a message in the conversation, from **Monitor:** and its name, with the lines that caused it.
 
+### Subagents wait for themselves
+
+A subagent (a thread, in Projects) that starts a monitor is woken by it, not the main agent. The box over the main
+conversation lists every monitor of the session, a subagent's with its name; over a subagent's own conversation it lists
+that one's.
+
+<img src="docs/5-subagent.png" width="800" alt="A session with its main conversation and the subagent reviewer beside it. The main conversation's box lists two monitors, the pull request's marked reviewer; the reviewer's own box lists only the pull request.">
+
 Each monitor is also a thing in its session: you can open, rename, share and delete it there. Deleting one stops it.
 
 ## Three ways to watch
@@ -67,7 +75,8 @@ All three take:
 killed it), it is started again and the agent told. Only for commands that are safe to run twice, such as `tail -F`.
 
 `list`, `read` (a monitor's log) and `stop` do what they say. The tools are behind code mode as
-`noahsaso__monitor__tools__<verb>`, for the main conversation only:
+`noahsaso__monitor__tools__<verb>`, for the main agent and its subagents (one started with a list of tools needs
+`noahsaso__monitor__tools` on it):
 
 ```js
 await tools.noahsaso__monitor__tools__pr({ pr: 'acme/app#412' });
@@ -98,6 +107,18 @@ It then runs until someone stops it, its session is archived, or it is stopped f
 that is lost 6 times in a row, each within 5 minutes of its start, is given up, and the agent told. `check` and `pr` need
 no `restart`: the Pi's server runs them.
 
+## Whose monitor it is
+
+- **It wakes the conversation that started it**, also an idle one, and nobody else. The main agent's follow it into the
+  conversation a handoff makes.
+- **A subagent's answer to a wake-up stays with it.** Pi Roam reports a subagent's answer to the main agent only when an
+  agent's message started its run. So the wake-up tells the subagent to `send` the main agent what it should hear, and
+  small changes don't reach it.
+- **A subagent sees and stops its own.** The main agent sees them all, each with its `subagent`, and may stop any: that
+  subagent is told, since it waits for it.
+- **A subagent that is archived** is never brought back by a monitor. Its monitors end within seconds, and the main agent
+  is told once for each. One that is only stopped, or idle, is still woken.
+
 ## How it works
 
 - **The Pi's server watches, not the agent.** A check that finds nothing costs no tokens and starts no run.
@@ -110,7 +131,8 @@ no `restart`: the Pi's server runs them.
 - **It doesn't flood.** A message holds the last 50 lines, at most 6,000 characters. A monitor that wakes the agent more
   than 20 times in 10 minutes is stopped, and the agent told to narrow it. A check that fails 5 times in a row says so
   once and goes on, less often.
-- **It cleans up.** Stopping, deleting, or archiving the session ends its commands. A session runs at most 10.
+- **It cleans up.** Stopping, deleting, or archiving the session ends its commands. A conversation runs at most
+  10, a session 40.
 
 ## Before you use it
 

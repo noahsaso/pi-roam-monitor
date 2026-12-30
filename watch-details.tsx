@@ -1,8 +1,11 @@
 // One watch opened: how it stands, what it runs and where, what wakes the agent, and its log so far, live. The box above
 // the composer opens it in place; a watch's Settings face shows the same.
 
-import type { EpochMs, MessagesOf, Translator } from "@earendil-works/pi-roam/v1";
+import type { EpochMs, MessagesOf, SessionId, Translator } from "@earendil-works/pi-roam/v1";
+import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { ErrorLine, type ThingSettingsProps, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { useSessionAgent } from "@earendil-works/pi-roam/v1/web/sessions";
+import { useOpenConversation } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type ReactNode, useLayoutEffect, useRef } from "react";
 import type { Standing, WatchKind, WatchKindName, WatchState } from "./contract.ts";
 import { NO_LIMIT } from "./limits.ts";
@@ -19,7 +22,7 @@ type T = Translator<typeof messages.namespace, MessagesOf<typeof messages>>;
 type Held = ThingSettingsProps<typeof WatchKind, typeof DETAILS_READ>["held"];
 
 /** The details of `held` (see the file's head). */
-export function WatchDetails({ held }: { readonly held: Held }) {
+export function WatchDetails({ held, session }: { readonly held: Held; readonly session: SessionId }) {
 	const { t } = useMessages(messages);
 	const { watch, sees } = held.data;
 	const edit = held.can.edit;
@@ -67,6 +70,12 @@ export function WatchDetails({ held }: { readonly held: Held }) {
 						<code className={styles.code}>{watch.until}</code>
 					</Fact>
 				)}
+				{watch.conversation === "" ? null : (
+					<Fact label={t("wakesSubagent")}>
+						{/* Cast: the kind's state holds a subagent's key. */}
+						<SubagentLink conversation={watch.conversation as ConversationKey} session={session} />
+					</Fact>
+				)}
 				<Fact label={t("wakes")}>
 					{watch.wakes === 0 ? "0" : t("wakesLast", watch.wakes, timeOf(watch.wokeAt))}
 				</Fact>
@@ -78,6 +87,34 @@ export function WatchDetails({ held }: { readonly held: Held }) {
 			<Log label={t("log")} text={sees.log === "" ? t("noLog") : sees.log} />
 			<ErrorLine text={action.error} />
 		</div>
+	);
+}
+
+const SUBAGENTS = ["subagents"] as const;
+
+/** The name of subagent `conversation`, as this page knows it; none for one archived, or while its list loads. */
+export function useSubagentName(session: SessionId, conversation: string): string | undefined {
+	const agent = useSessionAgent(session, SUBAGENTS);
+	if (agent.kind !== "ready") return undefined;
+	return agent.held.data.subagents.rows.find((row) => row.conversation === conversation)?.name ?? undefined;
+}
+
+/** The subagent a watch wakes: its name, which opens it where the page can. */
+function SubagentLink({
+	session,
+	conversation,
+}: {
+	readonly session: SessionId;
+	readonly conversation: ConversationKey;
+}) {
+	const { t } = useMessages(messages);
+	const name = useSubagentName(session, conversation) ?? t("subagent");
+	const open = useOpenConversation();
+	if (open === undefined) return name;
+	return (
+		<button className={styles.link} data-monitor-subagent="" onClick={() => open(conversation)} type="button">
+			{name}
+		</button>
 	);
 }
 

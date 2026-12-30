@@ -16,7 +16,7 @@ import {
 	TEST_MODEL_PROVIDER,
 	type Viewport,
 } from "@earendil-works/pi-roam/v1/testing";
-import { fakeGh, newSession, piOf, pluginCopy, saidOf, say, script, sessionsAnswer, TOOLS } from "./world.ts";
+import { fakeGh, newSession, piOf, pluginCopy, saidOf, say, script, sessionsAnswer, spawning, TOOLS } from "./world.ts";
 
 const SHOTS = process.env.MONITOR_SHOTS;
 
@@ -112,6 +112,58 @@ it("lists the running watches above the composer and opens one in place", BROWSE
 		await b.click(`[data-monitor-line] > button`);
 		await b.wait(`document.querySelector("[data-monitor-box]") === null`);
 		await b.wait(`document.querySelector("[data-composer-field]") !== null`);
+	} finally {
+		undo();
+		await page.close(context);
+		await rm(plugin, { recursive: true, force: true });
+		await rm(folder, { recursive: true, force: true });
+	}
+});
+
+it("names the subagent a watch wakes over the main conversation, and shows a subagent its own", BROWSER, async () => {
+	const plugin = await pluginCopy();
+	const folder = await mkdtemp("/tmp/app-");
+	const undo = await fakeGh(folder);
+	const page = await openPage(
+		{ plugins: [plugin, TEST_MODEL_PROVIDER], as: (server, ctx) => machineOwner(server, ctx), viewport: DESKTOP },
+		context,
+	);
+	const b = page.browser;
+	try {
+		const world = { t: page.server, owner: page.as, pi: await piOf(page.server) };
+		const at = `cwd: ${JSON.stringify(folder)}`;
+		const reviewer = await spawning(world, "reviewer", [
+			script(`return await ${TOOLS}pr({ pr: 'acme/app#412', ${at} });`),
+			"The pull request is open. I wait for its review and pick it up from there.",
+		]);
+		await sessionsAnswer(world, [
+			script(
+				`return await ${TOOLS}follow({ name: 'Dev server errors', command: 'sleep 600', match: 'ERROR', ${at} });`,
+			),
+			reviewer,
+			"The reviewer has #412 and waits for its review by itself. I keep an eye on the dev server.",
+			"The reviewer opened #412 and will go on when the review is in. Nothing for you to do until then.",
+		]);
+		const session = await newSession(world, "Ship #412");
+		await say(world, session, "Have #412 reviewed and see it through, and watch the dev server meanwhile");
+		await saidOf(world, session, "Nothing for you to do until then");
+		await sharp(b, DESKTOP);
+		await page.open(`/at/w/${session}?app=pi.coding.app`);
+		await b.wait(`document.querySelectorAll('[data-monitor-line="running"]').length === 2`);
+		await b.wait(`document.querySelector("[data-monitor-whose]")?.textContent === "reviewer"`);
+		const names = `[...document.querySelectorAll("[data-monitor-line]")].filter((line) => line.checkVisibility()).map((line) => line.querySelector("button").textContent)`;
+		assert.deepEqual(await b.evaluate(names), ["Dev server errorsFollowing", "PR acme/app#412reviewerPull request"]);
+		await b.wait(`document.body.textContent.includes("Nothing for you to do until then")`);
+		// Its name in the details opens it beside the conversation: there its own watch alone, no name needed.
+		await b.click(`[data-monitor-line]:last-child > button`);
+		await b.click("[data-monitor-subagent]");
+		await b.wait(`document.querySelectorAll("[data-monitor-box]").length === 2`);
+		const [, own] = (await b.evaluate(
+			`[...document.querySelectorAll("[data-monitor-box]")].map((box) => box.textContent)`,
+		)) as string[];
+		assert.equal(own, "Monitors1 activePR acme/app#412Pull request");
+		await b.settled("[data-monitor-log]");
+		await shot(b, "5-subagent");
 	} finally {
 		undo();
 		await page.close(context);

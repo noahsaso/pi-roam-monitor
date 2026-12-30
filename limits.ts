@@ -23,9 +23,13 @@ export const STEADY_MS = 5 * 60_000;
 /** Output read past without telling any is noted this often, in bytes, so little of it is read again after a restart. */
 export const PASSED_BYTES = 1024 * 1024;
 
-/** The most watches one session runs at once, and how many ended ones it keeps listed. */
+/** The most watches one conversation runs at once, and all of a session's together. */
 export const RUNNING_MAX = 10;
+export const SESSION_RUNNING_MAX = 40;
+
+/** How many ended watches one conversation keeps listed, and all of a session's together. */
 export const ENDED_KEPT = 10;
+export const SESSION_ENDED_KEPT = 40;
 
 /** The longest name, command and pattern. */
 export const NAME_MAX = 100;

@@ -1,5 +1,6 @@
-// The agents' monitor tools (`noahsaso__monitor__tools__<verb>`), behind code mode in the tools kind's namespace, the
-// main conversation's only (a watch wakes that one). Each call holds the server's `MonitorAgents` for its call scope.
+// The agents' monitor tools (`noahsaso__monitor__tools__<verb>`), behind code mode in the tools kind's namespace, for the
+// main agent and its subagents alike: a watch wakes the conversation that started it. Each call holds the server's
+// `MonitorAgents` for its call scope, saying which conversation calls.
 
 import {
 	agentTool,
@@ -15,12 +16,12 @@ import {
 	resolvedPath,
 	str,
 } from "@earendil-works/pi-roam/v1";
-import type { Location, LocationInput } from "@earendil-works/pi-roam/v1/harness";
+import type { ConversationKey, Location, LocationInput } from "@earendil-works/pi-roam/v1/harness";
 import { type ConversationId, chord } from "@earendil-works/pi-roam/v1/worker";
 import { answered, defineTool } from "@earendil-works/pi-roam/v1/worker/harness";
 import { MonitorToolsKind, WatchId } from "./contract.ts";
 import { COMMAND_MAX, EVERY_MAX, EVERY_MIN, HOURS_MAX, NAME_MAX, NO_LIMIT, PATTERN_MAX } from "./limits.ts";
-import { AgentOutput, AgentWatch, MonitorAgents } from "./own.ts";
+import { AgentOutput, AgentWatch, MonitorAgents, type ServedWatch } from "./own.ts";
 
 /** The namespace's one line in every request's `codemode` section. */
 export const MONITOR_DESCRIPTION =
@@ -29,12 +30,19 @@ export const MONITOR_DESCRIPTION =
 
 /** What every monitor tool needs, on demand (`api("noahsaso__monitor__tools")`). Under code mode's 400 characters. */
 export const MONITOR_INSTRUCTIONS =
-	"A watch runs in the background, also while you are idle, and sends you a message when something happens: start it, " +
-	"then go on or end your turn; never poll or sleep for it. People see the running ones above the composer. Stop a " +
-	"watch you no longer need.";
+	"A watch runs in the background, also while you are idle, and sends a message to whoever started it, main agent or " +
+	"subagent: start it, then go on or end your turn; never poll or sleep for it. A subagent needing to wait starts its " +
+	"own. People see the running ones above the composer. Stop a watch you no longer need.";
 
-/** Where a conversation works now; none when it works nowhere. */
-export type LocationOf = (conversation: ConversationId, context: Context) => Promise<Location | undefined>;
+/** What the tools read of the session on its worker. */
+export type Conversations = {
+	/** Where a conversation works now; none when it works nowhere. */
+	readonly location: (conversation: ConversationId, context: Context) => Promise<Location | undefined>;
+	/** The subagent `conversation` is; none for the main one. */
+	readonly subagent: (conversation: ConversationId, context: Context) => Promise<ConversationKey | undefined>;
+	/** The name of subagent `conversation`, a key as the server answers it. */
+	readonly nameOf: (conversation: string) => string | undefined;
+};
 
 const Name = described(str({ min: 1, max: NAME_MAX }), 'A short name people see ("CI on #412").');
 
@@ -75,12 +83,19 @@ function toolName(verb: string): string {
 	return agentTool(MonitorToolsKind.name, verb);
 }
 
-/** The monitor tools, by verb; `locationOf` places a new watch. */
-export function monitorTools(locationOf: LocationOf) {
-	return [followTool(locationOf), checkTool(locationOf), prTool(locationOf), listTool(), readTool(), stopTool()];
+/** The monitor tools, by verb. */
+export function monitorTools(conversations: Conversations) {
+	return [
+		followTool(conversations),
+		checkTool(conversations),
+		prTool(conversations),
+		listTool(conversations),
+		readTool(conversations),
+		stopTool(conversations),
+	];
 }
 
-function followTool(locationOf: LocationOf) {
+function followTool(conversations: Conversations) {
 	return defineTool({
 		name: toolName("follow"),
 		description:
@@ -88,7 +103,7 @@ function followTool(locationOf: LocationOf) {
 			"every 5 s) and when it exits, with its exit code. For logs (`tail -n 0 -F app.log`), streams and long jobs. " +
 			"Give `match` unless every line matters: a watch that wakes you more than 20 times in 10 minutes is stopped. " +
 			"In a pipe, make filters write at once (`grep --line-buffered`), or use `match`. It outlives restarts of Pi. At " +
-			"most 10 watches run in a session. Answers the watch.",
+			"most 10 watches run per conversation. Answers the watch.",
 		parameters: obj({
 			name: Name,
 			command: described(str({ min: 1, max: COMMAND_MAX }), "The command, run with bash."),
@@ -99,13 +114,12 @@ function followTool(locationOf: LocationOf) {
 			restart: opt(Restart),
 		}),
 		structuredOutputSchema: AgentOutput,
-		scope: "main",
 		execute: async ({ cwd, ...asked }, api, context) =>
-			answered(await start({ kind: "follow", ...asked }, await placeOf(locationOf, api, cwd, context), context)),
+			answered(await start(conversations, { kind: "follow", ...asked }, cwd, api, context)),
 	});
 }
 
-function checkTool(locationOf: LocationOf) {
+function checkTool(conversations: Conversations) {
 	return defineTool({
 		name: toolName("check"),
 		description:
@@ -124,13 +138,12 @@ function checkTool(locationOf: LocationOf) {
 			hours: opt(hours("24")),
 		}),
 		structuredOutputSchema: AgentOutput,
-		scope: "main",
 		execute: async ({ cwd, ...asked }, api, context) =>
-			answered(await start({ kind: "check", ...asked }, await placeOf(locationOf, api, cwd, context), context)),
+			answered(await start(conversations, { kind: "check", ...asked }, cwd, api, context)),
 	});
 }
 
-function prTool(locationOf: LocationOf) {
+function prTool(conversations: Conversations) {
 	return defineTool({
 		name: toolName("pr"),
 		description:
@@ -151,32 +164,37 @@ function prTool(locationOf: LocationOf) {
 			hours: opt(hours("168")),
 		}),
 		structuredOutputSchema: AgentOutput,
-		scope: "main",
 		execute: async ({ pr, name, cwd, ...asked }, api, context) =>
 			answered(
 				await start(
+					conversations,
 					{ kind: "pr", name: name ?? `PR ${pr}`.slice(0, NAME_MAX), command: pr, ...asked },
-					await placeOf(locationOf, api, cwd, context),
+					cwd,
+					api,
 					context,
 				),
 			),
 	});
 }
 
-function listTool() {
+function listTool(conversations: Conversations) {
 	return defineTool({
 		name: toolName("list"),
-		description: "Lists this session's watches, the oldest first: the running ones and the last that ended.",
+		description:
+			"Lists the watches, the oldest first: the running ones and the last that ended. A subagent sees its own; the main " +
+			"agent every one of the session, each with the `subagent` it wakes.",
 		parameters: obj({}),
 		structuredOutputSchema: obj({ watches: arr(AgentWatch) }),
 		replay: "safe",
-		scope: "main",
-		execute: async (_args, _api, context) =>
-			answered(await chord(async (ctx) => (await ctx.get(MonitorAgents, {})).list({}, ctx), context)),
+		execute: async (_args, api, context) => {
+			const caller = await callerOf(conversations, api, context);
+			const { watches } = await chord(async (ctx) => (await ctx.get(MonitorAgents, {})).list(caller, ctx), context);
+			return answered({ watches: watches.map((watch) => named(conversations, watch)) });
+		},
 	});
 }
 
-function readTool() {
+function readTool(conversations: Conversations) {
 	return defineTool({
 		name: toolName("read"),
 		description:
@@ -185,21 +203,26 @@ function readTool() {
 		parameters: One,
 		structuredOutputSchema: AgentOutput,
 		replay: "safe",
-		scope: "main",
-		execute: async (args, _api, context) =>
-			answered(await chord(async (ctx) => (await ctx.get(MonitorAgents, {})).read(args, ctx), context)),
+		execute: async ({ watch }, api, context) => {
+			const one = { watch, ...(await callerOf(conversations, api, context)) };
+			const read = await chord(async (ctx) => (await ctx.get(MonitorAgents, {})).read(one, ctx), context);
+			return answered(named(conversations, read));
+		},
 	});
 }
 
-function stopTool() {
+function stopTool(conversations: Conversations) {
 	return defineTool({
 		name: toolName("stop"),
-		description: "Stops a watch, killing a followed command, and removes it. Answers null.",
+		description:
+			"Stops a watch, killing a followed command, and removes it. A subagent stops its own; the main agent any: a " +
+			"subagent whose watch it stops is told, and that watch stays listed as ended. Answers null.",
 		parameters: One,
 		structuredOutputSchema: nul(),
-		scope: "main",
-		execute: async (args, _api, context) =>
-			answered(await chord(async (ctx) => (await ctx.get(MonitorAgents, {})).stop(args, ctx), context)),
+		execute: async ({ watch }, api, context) => {
+			const one = { watch, ...(await callerOf(conversations, api, context)) };
+			return answered(await chord(async (ctx) => (await ctx.get(MonitorAgents, {})).stop(one, ctx), context));
+		},
 	});
 }
 
@@ -214,18 +237,49 @@ type Asked = {
 	readonly restart?: boolean;
 };
 
-function start(asked: Asked, location: LocationInput, context: Context) {
-	return chord(async (ctx) => (await ctx.get(MonitorAgents, {})).start({ ...asked, location }, ctx), context);
+/** The calling conversation, as `MonitorAgents` takes it. */
+async function callerOf(
+	conversations: Conversations,
+	{ conversationId }: Caller,
+	context: Context,
+): Promise<{ readonly conversation?: ConversationKey }> {
+	const conversation = await conversations.subagent(conversationId, context);
+	return conversation === undefined ? {} : { conversation };
+}
+
+/** The part of a tool's api that says who calls. */
+type Caller = { readonly conversationId: ConversationId };
+
+/** `watch` as the server answered it, its subagent by name. */
+function named<W extends ServedWatch>(conversations: Conversations, { conversation, ...watch }: W) {
+	const subagent = conversation === "" ? null : (conversations.nameOf(conversation) ?? "a subagent that is gone");
+	return { ...watch, subagent };
+}
+
+/** Starts the watch `asked` for the calling conversation, in `cwd` from its folder. */
+async function start(
+	conversations: Conversations,
+	asked: Asked,
+	cwd: string | undefined,
+	api: Caller,
+	context: Context,
+) {
+	const location = await placeOf(conversations, api, cwd, context);
+	const watch = { ...asked, location, ...(await callerOf(conversations, api, context)) };
+	return named(
+		conversations,
+		await chord(async (ctx) => (await ctx.get(MonitorAgents, {})).start(watch, ctx), context),
+	);
 }
 
 /** Where a new watch runs: `cwd` from the calling conversation's folder, on its machine. */
 async function placeOf(
-	locationOf: LocationOf,
-	{ conversationId }: { readonly conversationId: ConversationId },
+	conversations: Conversations,
+	{ conversationId }: Caller,
 	cwd: string | undefined,
 	context: Context,
 ): Promise<LocationInput> {
-	const location = await locationOf(conversationId, context);
+	const location = await conversations.location(conversationId, context);
 	if (location === undefined)
 		throw invalid("args", "monitor: this conversation works on no machine, so nothing can be watched");
 	if (cwd === undefined) return location;
