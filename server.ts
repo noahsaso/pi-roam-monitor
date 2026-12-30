@@ -36,6 +36,8 @@ export default defineFacet((host) => {
 				stop: (_args, ctx) => store.stop({ watch: thing }, ctx),
 			};
 		},
+		// Pages opened with 0.1.0 read a watch without what came later.
+		accepts: { 1: { state: { watch: ({ restart: _restart, ...watch }) => watch } } },
 		/** Starts it before the commit that makes it: in a session only, by somebody who may run commands there. */
 		making: async ({ thing, workspace, input, by }, ctx) => {
 			if ((await ctx.get(WorkspaceKindOf, { workspace })).kind.value !== SessionWorkspace.name) throw NOT_A_SESSION;
@@ -76,6 +78,7 @@ const GONE: WatchState = {
 	exitCode: -1,
 	wakes: 0,
 	wokeAt: epochOf(0),
+	restart: false,
 };
 
 const NOT_A_SESSION = invalid("args", "monitor: a watch lives in a session, whose agent it wakes: make it there", {

@@ -3,6 +3,7 @@
 
 import {
 	arr,
+	bool,
 	EpochMs,
 	int,
 	map,
@@ -35,6 +36,7 @@ export const WatchRow = obj({
 	exitCode: int(),
 	wakes: int(),
 	wokeAt: EpochMs,
+	restart: bool(),
 	output: str(),
 });
 
@@ -50,7 +52,8 @@ const One = obj({ watch: WatchId });
  * `making` checks the maker's right to run commands on the machine.
  */
 export const WatchStore = monitorPlugin.local("store", {
-	version: 1,
+	// Nothing of it is stored: only this plugin holds it.
+	version: 2,
 	params: {},
 	members: {
 		rows: queries(WatchRow, { one: One }),
@@ -68,6 +71,7 @@ export const WatchStore = monitorPlugin.local("store", {
 				until: opt(str()),
 				every: opt(int()),
 				hours: opt(int()),
+				restart: opt(bool()),
 			}),
 			nul(),
 		),

@@ -60,8 +60,11 @@ All three take:
 - `match`: a regular expression; only lines matching it wake the agent.
 - `until`: a regular expression; the first new line matching it wakes the agent and ends the monitor. Without `match`,
   nothing else wakes it.
-- `hours`: when it ends by itself, and says so. 24 if left out, 168 for a pull request, 720 at most.
+- `hours`: when it ends by itself, and says so. 24 if left out, 168 for a pull request, 720 at most, or 0 for no limit.
 - `cwd`, and for `check` and `pr` `every`: the seconds between checks, 30 if left out, 10 at least.
+
+`follow` also takes `restart`: when its command is lost without exiting by itself (the machine restarted, something
+killed it), it is started again and the agent told. Only for commands that are safe to run twice, such as `tail -F`.
 
 `list`, `read` (a monitor's log) and `stop` do what they say. The tools are behind code mode as
 `noahsaso__monitor__tools__<verb>`, for the main conversation only:
@@ -79,6 +82,22 @@ await tools.noahsaso__monitor__tools__check({
 To take the tools away, or some of them, use **Monitor tools** under **Agent tools** in Settings, for all of your Pi or
 in one place.
 
+### One that runs for good
+
+> Keep an eye on the production log for good, and look into every new error.
+
+`hours: 0` lifts the time limit, and `restart: true` brings a followed command back after a reboot:
+
+```js
+await tools.noahsaso__monitor__tools__follow({
+  name: 'Production errors', command: 'tail -n 0 -F /var/log/app.log', match: 'ERROR', hours: 0, restart: true,
+});
+```
+
+It then runs until someone stops it, its session is archived, or it is stopped for waking the agent too often. A command
+that is lost 6 times in a row, each within 5 minutes of its start, is given up, and the agent told. `check` and `pr` need
+no `restart`: the Pi's server runs them.
+
 ## How it works
 
 - **The Pi's server watches, not the agent.** A check that finds nothing costs no tokens and starts no run.
@@ -86,7 +105,8 @@ in one place.
   seconds apart. `check` and `pr` ask every 30 seconds, since GitHub can't call a Pi that has no public address. A pull
   request costs one of your account's 5,000 GitHub GraphQL points per check: about 120 an hour.
 - **It outlives restarts.** A followed command runs on in a kept terminal of its machine while Pi restarts or the plugin
-  updates; what it printed meanwhile is told once. A check compares with what it saw before the restart.
+  updates; what it printed meanwhile is told once. The last 4 MB of its output are kept: if more was printed while Pi was
+  down, the agent is told that some is missing. A check compares with what it saw before the restart.
 - **It doesn't flood.** A message holds the last 50 lines, at most 6,000 characters. A monitor that wakes the agent more
   than 20 times in 10 minutes is stopped, and the agent told to narrow it. A check that fails 5 times in a row says so
   once and goes on, less often.
@@ -104,7 +124,8 @@ in one place.
 
 - macOS and Linux machines, not Windows.
 - `pr` sees the last 30 comments and reviews, the last 50 review threads and the last 100 checks.
-- After its machine restarts, a followed command is gone. The agent is told, and may start it again.
+- After its machine restarts, a followed command is gone unless it has `restart`. The agent is told either way. What
+  happened while it was gone may be missed.
 - Pi Roam has no place for a plugin above the message field, so the box is drawn by wrapping the session's composer. A
   plugin that replaces the composer itself may hide it.
 

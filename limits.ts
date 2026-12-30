@@ -10,6 +10,19 @@ export const HOURS_DEFAULT = 24;
 export const PR_HOURS_DEFAULT = 7 * 24;
 export const HOURS_MAX = 30 * 24;
 
+/** `hours` of a watch without a time limit, and the end its row then has. */
+export const NO_LIMIT = 0;
+
+/**
+ * How a followed command that is lost runs again, where it may: the pauses before it, by how many times in a row it was
+ * lost within `STEADY_MS` of its start; once more than these it stays lost.
+ */
+export const RERUN_PAUSES_MS = [5_000, 30_000, 120_000, 300_000, 300_000] as const;
+export const STEADY_MS = 5 * 60_000;
+
+/** Output read past without telling any is noted this often, in bytes, so little of it is read again after a restart. */
+export const PASSED_BYTES = 1024 * 1024;
+
 /** The most watches one session runs at once, and how many ended ones it keeps listed. */
 export const RUNNING_MAX = 10;
 export const ENDED_KEPT = 10;

@@ -4,6 +4,7 @@
 import {
 	agentTool,
 	arr,
+	bool,
 	type Context,
 	described,
 	int,
@@ -18,7 +19,7 @@ import type { Location, LocationInput } from "@earendil-works/pi-roam/v1/harness
 import { type ConversationId, chord } from "@earendil-works/pi-roam/v1/worker";
 import { answered, defineTool } from "@earendil-works/pi-roam/v1/worker/harness";
 import { MonitorToolsKind, WatchId } from "./contract.ts";
-import { COMMAND_MAX, EVERY_MAX, EVERY_MIN, HOURS_MAX, NAME_MAX, PATTERN_MAX } from "./limits.ts";
+import { COMMAND_MAX, EVERY_MAX, EVERY_MIN, HOURS_MAX, NAME_MAX, NO_LIMIT, PATTERN_MAX } from "./limits.ts";
 import { AgentOutput, AgentWatch, MonitorAgents } from "./own.ts";
 
 /** The namespace's one line in every request's `codemode` section. */
@@ -56,7 +57,16 @@ const Until = described(
 const Every = described(int({ min: EVERY_MIN, max: EVERY_MAX }), "Seconds between checks (30 if left out).");
 
 const hours = (usual: string) =>
-	described(int({ min: 1, max: HOURS_MAX }), `Hours until it ends by itself and tells you (${usual} if left out).`);
+	described(
+		int({ min: NO_LIMIT, max: HOURS_MAX }),
+		`Hours until it ends by itself and tells you (${usual} if left out; 0: no time limit, for what is to run for good).`,
+	);
+
+const Restart = described(
+	bool(),
+	"Start the command again when it is lost without exiting by itself (its machine restarted, something killed it), and " +
+		"tell you. Only for a command that is safe to run twice, as `tail -F`; for a watch that is to last. false if left out.",
+);
 
 const One = obj({ watch: described(WatchId, "The watch's id, from a start's or list's answer.") });
 
@@ -86,6 +96,7 @@ function followTool(locationOf: LocationOf) {
 			match: opt(Match),
 			until: opt(Until),
 			hours: opt(hours("24")),
+			restart: opt(Restart),
 		}),
 		structuredOutputSchema: AgentOutput,
 		scope: "main",
@@ -200,6 +211,7 @@ type Asked = {
 	readonly until?: string;
 	readonly every?: number;
 	readonly hours?: number;
+	readonly restart?: boolean;
 };
 
 function start(asked: Asked, location: LocationInput, context: Context) {

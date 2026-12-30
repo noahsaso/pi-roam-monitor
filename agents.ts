@@ -21,7 +21,7 @@ import {
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { type WatchId, WatchKind } from "./contract.ts";
-import { ENDED_KEPT } from "./limits.ts";
+import { ENDED_KEPT, NO_LIMIT } from "./limits.ts";
 import { type WatchRow, WatchStore } from "./own.server.ts";
 import { type AgentWatch, MonitorAgents } from "./own.ts";
 import { monitorPlugin } from "./plugin.ts";
@@ -113,7 +113,8 @@ function agentWatch({ row, name }: Mine): AgentWatch {
 		standing: row.standing,
 		exitCode: row.standing === "exited" ? row.exitCode : null,
 		started: new Date(row.startedAt).toISOString(),
-		ends: new Date(row.endsAt).toISOString(),
+		ends: row.endsAt === NO_LIMIT ? null : new Date(row.endsAt).toISOString(),
+		restart: row.restart,
 		wakes: row.wakes,
 	};
 }

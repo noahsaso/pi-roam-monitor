@@ -5,6 +5,7 @@
 // of the tools a session's agents get, one switch each; the plugin seeds one in Pi. Data only: every facet imports it.
 
 import {
+	bool,
 	defineSummary,
 	EpochMs,
 	editor,
@@ -20,7 +21,7 @@ import {
 	viewer,
 } from "@earendil-works/pi-roam/v1";
 import { LocationInput, toolSwitches } from "@earendil-works/pi-roam/v1/harness";
-import { COMMAND_MAX, EVERY_MAX, EVERY_MIN, HOURS_MAX, PATTERN_MAX } from "./limits.ts";
+import { COMMAND_MAX, EVERY_MAX, EVERY_MIN, HOURS_MAX, NO_LIMIT, PATTERN_MAX } from "./limits.ts";
 import { messages } from "./messages.ts";
 import { monitorPlugin } from "./plugin.ts";
 
@@ -55,10 +56,11 @@ export type Standing = Static<typeof Standing>;
 
 /**
  * A watch as its page shows it: what it runs (`command`; a pull request's `owner/repo#12`) and where, its patterns
- * (`""`: none), the seconds between checks (0: it follows), when it started and ends at the latest, how it stands (with
- * the exit code of a command that exited, else -1), and how often it woke the agent and when last (0: never).
+ * (`""`: none), the seconds between checks (0: it follows), when it started and ends at the latest (0: no limit), how it
+ * stands (with the exit code of a command that exited, else -1), and how often it woke the agent and when last (0:
+ * never).
  */
-export const WatchState = obj({
+const WATCH_STATE = {
 	kind: WatchKindName,
 	command: str(),
 	folder: str(),
@@ -71,10 +73,16 @@ export const WatchState = obj({
 	exitCode: int(),
 	wakes: int(),
 	wokeAt: EpochMs,
-});
+};
 
-/** A watch as its page shows it (see `WatchState`). */
-export type WatchState = Static<typeof WatchState>;
+/** A watch as 0.1.0 showed it. */
+const WatchState = obj(WATCH_STATE);
+
+/** Version 2: whether a followed command runs again once it is lost (`restart`). */
+const WatchStateV2 = obj({ ...WATCH_STATE, restart: bool() });
+
+/** A watch as its page shows it (see `WATCH_STATE`). */
+export type WatchState = Static<typeof WatchStateV2>;
 
 /**
  * What a watch sees, live: its log (a followed command's newest lines, a check's or a pull request's last look; an ended
@@ -106,6 +114,11 @@ export type Told = {
 	readonly standing: Standing;
 	readonly exitCode: number;
 	readonly failing: string;
+	/**
+	 * What else happened: its command was lost and runs again (`restarted`), was lost too often to run again (`gaveUp`),
+	 * or some of its output is gone (`missed`).
+	 */
+	readonly note?: "restarted" | "gaveUp" | "missed";
 };
 
 /** What a watch's message holds: a type of JSON, so its lists are plain ones. */
@@ -114,8 +127,22 @@ export type WokeData = { readonly told: Told[] };
 /** A watch's message in its session's conversation, drawn for people; the agent reads the same in words. */
 export const Woke = monitorPlugin.entry<WokeData>("woke");
 
-/** The kind of a watch. Read shows it, Edit stops it. Made in a session, by somebody who may run commands there. */
-export const WatchKind = monitorPlugin.thing("watch", {
+/** What a watch was made from in 0.1.0. */
+const INPUT = {
+	kind: WatchKindName,
+	command: str({ min: 1, max: COMMAND_MAX }),
+	location: LocationInput,
+	match: opt(str({ min: 1, max: PATTERN_MAX })),
+	until: opt(str({ min: 1, max: PATTERN_MAX })),
+	every: opt(int({ min: EVERY_MIN, max: EVERY_MAX })),
+	hours: opt(int({ min: 1, max: HOURS_MAX })),
+};
+
+/**
+ * The kind of a watch as 0.1.0 had it, kept as the history the next version starts from. Read shows it, Edit stops it.
+ * Made in a session, by somebody who may run commands there.
+ */
+const WatchKindV1 = monitorPlugin.thing("watch", {
 	version: 1,
 	make: { atLeast: editor },
 	state: { watch: WatchState, sees: WatchSees },
@@ -128,16 +155,13 @@ export const WatchKind = monitorPlugin.thing("watch", {
 		edit: { label: messages.message("tickEdit"), gives: ["read", "stop"], atLeast: editor },
 	},
 	/** `every` (seconds) is a check's alone; `hours`: how long it runs at most. */
-	input: obj({
-		kind: WatchKindName,
-		command: str({ min: 1, max: COMMAND_MAX }),
-		location: LocationInput,
-		match: opt(str({ min: 1, max: PATTERN_MAX })),
-		until: opt(str({ min: 1, max: PATTERN_MAX })),
-		every: opt(int({ min: EVERY_MIN, max: EVERY_MAX })),
-		hours: opt(int({ min: 1, max: HOURS_MAX })),
-	}),
+	input: obj(INPUT),
 	summary: WatchSummary,
+});
+
+/** Version 2: `hours` 0 is no time limit (then `endsAt` is 0), and a followed command may run again once it is lost. */
+export const WatchKind = WatchKindV1.evolve((e) => e.state("watch", WatchStateV2), {
+	input: obj({ ...INPUT, hours: opt(int({ min: NO_LIMIT, max: HOURS_MAX })), restart: opt(bool()) }),
 });
 
 /** A watch's id. */

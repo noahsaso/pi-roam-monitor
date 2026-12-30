@@ -8,19 +8,37 @@ import { lastOf } from "./lines.ts";
 /** What a watch told, cut to a message's size: `lines` show it, `left` more were passed over before them. */
 export function toldOf(
 	lines: readonly string[],
-	{ left = 0, standing = "running", exitCode = -1, failing = "" }: Partial<Omit<Told, "lines">> = {},
+	{
+		left = 0,
+		standing = "running",
+		exitCode = -1,
+		failing = "",
+		note,
+	}: { [K in keyof Omit<Told, "lines">]?: Told[K] | undefined } = {},
 ): Told {
 	const last = lastOf(lines, WAKE_LINES, WAKE_CHARS);
-	return { lines: [...last.lines], left: left + last.left, standing, exitCode, failing };
+	return {
+		lines: [...last.lines],
+		left: left + last.left,
+		standing,
+		exitCode,
+		failing,
+		...(note === undefined ? {} : { note }),
+	};
 }
 
 /** The message in which watch `watch`, named `name`, tells `told`. */
 export function wakeText(
 	{ watch, name, kind, command }: { watch: string; name: string; kind: WatchKindName; command: string },
-	{ lines, left, standing, exitCode, failing }: Told,
+	{ lines, left, standing, exitCode, failing, note }: Told,
 ): string {
 	const what = kind === "pr" ? `pull request ${command}` : kind;
-	const words = failing !== "" ? failingWords(failing) : (endWords(standing, exitCode) ?? NEWS[kind]);
+	const happened = failing !== "" ? failingWords(failing) : (endWords(standing, exitCode) ?? NEWS[kind]);
+	// A note without lines is all there is to say of a watch that goes on.
+	const words = [
+		...(note === undefined ? [] : [NOTES[note]]),
+		...(note !== undefined && standing === "running" && lines.length === 0 ? [] : [happened]),
+	].join(" ");
 	const body =
 		lines.length === 0
 			? []
@@ -36,6 +54,14 @@ export function wakeText(
 	const end = standing === "running" ? "It keeps watching." : "This watch has ended.";
 	return [`Watch "${name}" (${watch}, ${what}): ${words}`, ...body, end].join("\n");
 }
+
+/** What else happened to a followed command. */
+const NOTES: Readonly<Record<NonNullable<Told["note"]>, string>> = {
+	restarted:
+		"its command was lost (its machine restarted, or something killed it) and was started again. What happened in between may be missing.",
+	gaveUp: "its command kept getting lost right after it was started again.",
+	missed: "more was printed while Pi couldn't follow than is kept, so some output is missing.",
+};
 
 /** What a watch that goes on tells of, by its kind. */
 const NEWS: Readonly<Record<WatchKindName, string>> = {

@@ -21,10 +21,11 @@ export function WokeMessage({ entry }: EntryRendererProps<WokeData>) {
 
 function ToldLines({ told }: { readonly told: Told }) {
 	const { t } = useMessages(messages);
-	const { lines, left, standing, failing } = told;
+	const { lines, left, standing, failing, note } = told;
 	return (
 		<>
 			{failing === "" ? null : <span>{t("failing", failing)}</span>}
+			{note === undefined ? null : <span>{t(note)}</span>}
 			{standing === "running" ? null : <span>{standingText(told, t)}</span>}
 			{left === 0 ? null : <span className={styles.left}>{t("linesLeft", left)}</span>}
 			{lines.length === 0 ? null : <pre className={styles.said}>{lines.join("\n")}</pre>}

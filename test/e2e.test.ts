@@ -3,6 +3,7 @@
 // its next run. Time is divided (`MONITOR_TEST_PACE`), so a check's 10 seconds are a fraction of one. One server a case.
 
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { appendFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,6 +23,7 @@ import {
 	onWatch,
 	piOf,
 	placeOf,
+	pluginAt,
 	pluginCopy,
 	pullRequestAnswer,
 	saidOf,
@@ -66,6 +68,11 @@ async function watching(verb: string, args: object) {
 	await say(world, session, "Watch it");
 	await saidOf(world, session, "Started.");
 	return session;
+}
+
+/** Waits until `test` holds. */
+async function eventually(test: () => boolean | Promise<boolean>): Promise<void> {
+	while (!(await test())) await new Promise((resolve) => setTimeout(resolve, 20));
 }
 
 /** Whether process `pid` runs. */
@@ -122,7 +129,7 @@ it("ends at what it waits for, waking once, and kills the command", async () => 
 	assert.equal(texts.length, 1);
 	assert.match(texts[0]!, /what you waited for is there\.\n\n<output>\nready\n<\/output>/);
 	const pid = await pidIn("pid");
-	while (runs(pid)) await new Promise((resolve) => setTimeout(resolve, 20));
+	await eventually(() => !runs(pid));
 });
 
 it("wakes only when a check's output changes, saying what changed", async () => {
@@ -131,7 +138,7 @@ it("wakes only when a check's output changes, saying what changed", async () => 
 	const looks = async () => (await readFile(join(folder, "looks"), "utf8")).length / 2;
 	const before = await looks();
 	// Looked again, nothing changed: nobody woken.
-	while ((await looks()) < before + 3) await new Promise((resolve) => setTimeout(resolve, 20));
+	await eventually(async () => (await looks()) >= before + 3);
 	assert.deepEqual(await wakesOf(world, session, () => true, "no wake"), []);
 	await writeFile(join(folder, "state"), "build: passed\nowner: ann\n");
 	const [text] = await wakesOf(world, session, (texts) => texts.length > 0, "the change");
@@ -217,7 +224,7 @@ it("goes on over a restart: a log's lines written meanwhile are told once, a che
 		const place = withTicks(await ctx.get(Workspace, { workspace: placeOf(session) }), "move")!;
 		await place.removeThing({ thing: log }, ctx);
 	});
-	while (runs(pid)) await new Promise((resolve) => setTimeout(resolve, 20));
+	await eventually(() => !runs(pid));
 });
 
 it("stops one that wakes too often, and one whose session is archived, killing their commands", async () => {
@@ -231,7 +238,7 @@ it("stops one that wakes too often, and one whose session is archived, killing t
 	const pids = [await pidIn("noisy"), await pidIn("quiet")];
 	const things = await thingsStore(world.t.host, context);
 	await things.setArchived({ parent: world.pi, workspace: placeOf(quiet), archived: true }, context);
-	while (pids.some(runs)) await new Promise((resolve) => setTimeout(resolve, 20));
+	await eventually(() => !pids.some(runs));
 });
 
 it("tells the agent when a person stops one, and removes the one the agent stops", async () => {
@@ -251,4 +258,113 @@ it("tells the agent when a person stops one, and removes the one the agent stops
 	const other = await newSession(world, "Other");
 	await say(world, other, "Try it");
 	assert.match(await saidOf(world, other, "Done."), /running, left: 0/);
+});
+
+/** A log followed for good: it writes its process's id, and starts at the log's end. */
+const FOR_GOOD = { name: "Log", command: "echo $$ > pid; exec tail -n 0 -F app.log", hours: 0, restart: true };
+
+/** Writes `line` to the case's log again and again until the agent of `session` was told of it. */
+async function toldOf(session: Awaited<ReturnType<typeof watching>>, line: string): Promise<readonly string[]> {
+	const writing = setInterval(() => void appendFile(join(folder, "app.log"), `${line}\n`), 100);
+	try {
+		return await wakesOf(world, session, (texts) => texts.join().includes(line), line);
+	} finally {
+		clearInterval(writing);
+	}
+}
+
+it("starts a killed command again where it may, and tells the agent", async () => {
+	await writeFile(join(folder, "app.log"), "");
+	const session = await watching("follow", FOR_GOOD);
+	assert.match(await saidOf(world, session, "Started."), /"ends":null,"restart":true/);
+	const first = await pidIn("pid");
+	process.kill(first, "SIGKILL");
+	const texts = await wakesOf(world, session, (all) => all.length > 0, "the restart told");
+	assert.match(texts[0]!, /its command was lost .* was started again\..*It keeps watching\./s);
+	const second = await pidIn("pid");
+	assert.notEqual(second, first);
+	assert.ok(runs(second));
+	await toldOf(session, "after it");
+});
+
+it("starts a command again whose machine restarted while Pi was down", async () => {
+	await writeFile(join(folder, "app.log"), "");
+	const session = await watching("follow", FOR_GOOD);
+	const first = await pidIn("pid");
+	const holder = Number(execFileSync("ps", ["-o", "ppid=", "-p", `${first}`], { encoding: "utf8" }));
+	const { t } = world;
+	await t.stop(context);
+	// What a restart of the machine leaves: neither the program nor what kept it.
+	for (const pid of [holder, first]) if (runs(pid)) process.kill(pid, "SIGKILL");
+	world = { ...world, t: await testServer({ plugins: [plugin, TEST_MODEL_PROVIDER], dataDir: t.dataDir }, context) };
+	const texts = await toldOf(session, "after it");
+	assert.match(texts.join("\n"), /was started again/);
+	assert.notEqual(await pidIn("pid"), first);
+});
+
+it("gives up on a command that keeps getting lost right after its start", async () => {
+	process.env.MONITOR_TEST_PACE = "200";
+	const session = await watching("follow", { name: "Dies", command: "echo x >> starts; kill -9 $$", restart: true });
+	const texts = await wakesOf(world, session, (all) => all.join().includes("ended"), "the end");
+	assert.match(texts.at(-1)!, /kept getting lost right after it was started again\./);
+	assert.equal((await readFile(join(folder, "starts"), "utf8")).length / 2, 6);
+});
+
+it("says so when a command printed more than is kept while Pi was down", async () => {
+	const command =
+		"echo before; until [ -e go ]; do sleep 0.05; done; yes 0123456789012345678901234567890 | head -n 200000; " +
+		"echo after; echo x > done; sleep 600";
+	const session = await watching("follow", { name: "Much", command, match: "before|after" });
+	await wakesOf(world, session, (all) => all.join().includes("before"), "the first line");
+	const { t } = world;
+	await t.stop(context);
+	await writeFile(join(folder, "go"), "");
+	await eventually(() => readFile(join(folder, "done")).then(Boolean, () => false));
+	world = { ...world, t: await testServer({ plugins: [plugin, TEST_MODEL_PROVIDER], dataDir: t.dataDir }, context) };
+	const texts = await wakesOf(world, session, (all) => all.join().includes("after"), "what came meanwhile");
+	assert.match(texts.join("\n"), /some output is missing/);
+});
+
+it("ends at its time limit and says so; one without a limit goes on", async () => {
+	// An hour is under a second.
+	process.env.MONITOR_TEST_PACE = "5000";
+	await sessionsAnswer(world, [
+		script(
+			`await ${TOOLS}follow({ name: 'Good', command: 'sleep 600', hours: 0 });\n` +
+				`return await ${TOOLS}follow({ name: 'Hour', command: 'sleep 600', hours: 1 });`,
+		),
+		"Started.",
+		"Woken.",
+	]);
+	const session = await newSession(world, "Desk");
+	await say(world, session, "Watch both");
+	const [text] = await wakesOf(world, session, (texts) => texts.length > 0, "the limit");
+	assert.match(text!, /Watch "Hour" .* its time limit is up\..*This watch has ended/s);
+	await onWatch(world, session, await watchNamed(world, session, "Good"), async (ref, ctx) => {
+		const { standing, endsAt } = await until(ref.watch, () => true, ctx);
+		assert.deepEqual([standing, endsAt], ["running", 0]);
+	});
+});
+
+it("goes on with the watches 0.1.0 started", async () => {
+	const old = await pluginAt("v0.1.0");
+	const { t: unused } = world;
+	await unused.close(context);
+	const t = await testServer({ plugins: [old, TEST_MODEL_PROVIDER] }, context);
+	world = { t, owner: await machineOwner(t, context), pi: await piOf(t) };
+	await writeFile(join(folder, "app.log"), "");
+	const session = await watching("follow", { name: "Log", command: "echo $$ > pid; exec tail -n 0 -F app.log" });
+	const pid = await pidIn("pid");
+	// The old server's answer: this version's contract can't read it there.
+	const ends = /"ends":"([^"]+)"/.exec(await saidOf(world, session, "Started."))![1]!;
+	const watch = await watchNamed(world, session, "Log");
+	await t.stop(context);
+	world = { ...world, t: await testServer({ plugins: [plugin, TEST_MODEL_PROVIDER], dataDir: t.dataDir }, context) };
+	await toldOf(session, "after the update");
+	assert.ok(runs(pid), "the same program");
+	await onWatch(world, session, watch, async (ref, ctx) => {
+		const { standing, restart, endsAt } = await until(ref.watch, () => true, ctx);
+		assert.deepEqual([standing, restart, endsAt], ["running", false, Date.parse(ends)]);
+	});
+	await rm(old, { recursive: true, force: true });
 });

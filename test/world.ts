@@ -1,6 +1,7 @@
 // What the plugin's end-to-end tests share: a copy of the plugin a test server loads, sessions whose agents answer a
 // script on a faux model, and a session's transcript and watches read as the owner.
 
+import { execFileSync } from "node:child_process";
 import { chmod, cp, mkdir, mkdtemp, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -51,6 +52,16 @@ export async function pluginCopy(): Promise<string> {
 	for (const name of await readdir(ROOT))
 		if (/\.(ts|tsx|css|json|md)$/.test(name) && name !== "package-lock.json")
 			await cp(join(ROOT, name), join(copy, name));
+	return copy;
+}
+
+/** Version `tag` of the plugin, as this repository's history has it, in a folder of its own. */
+export async function pluginAt(tag: string): Promise<string> {
+	const copy = await mkdtemp(join(tmpdir(), "monitor-old-"));
+	const list = execFileSync("git", ["ls-tree", "--name-only", tag], { cwd: ROOT, encoding: "utf8" });
+	for (const name of list.split("\n"))
+		if (/\.(ts|tsx|css|json|md)$/.test(name) && name !== "package-lock.json")
+			await writeFile(join(copy, name), execFileSync("git", ["show", `${tag}:${name}`], { cwd: ROOT }));
 	return copy;
 }
 

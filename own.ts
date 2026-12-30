@@ -3,6 +3,7 @@
 
 import {
 	arr,
+	bool,
 	described,
 	int,
 	method,
@@ -17,7 +18,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { LocationInput } from "@earendil-works/pi-roam/v1/harness";
 import { Standing, WatchId, WatchKindName } from "./contract.ts";
-import { COMMAND_MAX, EVERY_MAX, EVERY_MIN, HOURS_MAX, NAME_MAX, PATTERN_MAX } from "./limits.ts";
+import { COMMAND_MAX, EVERY_MAX, EVERY_MIN, HOURS_MAX, NAME_MAX, NO_LIMIT, PATTERN_MAX } from "./limits.ts";
 import { monitorPlugin } from "./plugin.ts";
 
 const AGENT_WATCH = {
@@ -28,7 +29,8 @@ const AGENT_WATCH = {
 	standing: described(Standing, "running, or why it ended."),
 	exitCode: described(union([int(), nul()]), "The exit code of a followed command that exited."),
 	started: str(),
-	ends: described(str(), "When it ends at the latest."),
+	ends: described(union([str(), nul()]), "When it ends at the latest; null: no time limit."),
+	restart: described(bool(), "Whether a followed command runs again once it is lost."),
 	wakes: described(int(), "How often it woke you."),
 };
 
@@ -50,7 +52,8 @@ export const NewWatch = obj({
 	match: opt(str({ min: 1, max: PATTERN_MAX })),
 	until: opt(str({ min: 1, max: PATTERN_MAX })),
 	every: opt(int({ min: EVERY_MIN, max: EVERY_MAX })),
-	hours: opt(int({ min: 1, max: HOURS_MAX })),
+	hours: opt(int({ min: NO_LIMIT, max: HOURS_MAX })),
+	restart: opt(bool()),
 });
 
 const One = obj({ watch: WatchId });
@@ -60,7 +63,7 @@ const One = obj({ watch: WatchId });
  * agents. Another session's is refused as unknown. `stop` removes the watch; a running one ends without a word.
  */
 export const MonitorAgents = monitorPlugin.remote("agents", {
-	version: 1,
+	version: 2,
 	params: {},
 	hostAddress: () => Server(),
 	admission: obj({ session: SessionId }),

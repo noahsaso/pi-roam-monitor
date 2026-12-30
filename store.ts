@@ -18,6 +18,7 @@ import {
 	epochNow,
 	epochOf,
 	eq,
+	evolveTable,
 	type FacetHost,
 	int,
 	invalid,
@@ -55,7 +56,7 @@ import {
 } from "./contract.ts";
 import { codeOf, followAgain, startFollowing } from "./follow.ts";
 import { pullRequestOf, pullRequestText } from "./github.ts";
-import { EVERY_DEFAULT, HOURS_DEFAULT, PR_HOURS_DEFAULT, paced, RUNNING_MAX, SWEEP_MS } from "./limits.ts";
+import { EVERY_DEFAULT, HOURS_DEFAULT, NO_LIMIT, PR_HOURS_DEFAULT, paced, RUNNING_MAX, SWEEP_MS } from "./limits.ts";
 import { filterOf, patternOf } from "./lines.ts";
 import { LiveWatch, type Sent, untold, type WatchDeps } from "./live-watch.ts";
 import { messages } from "./messages.ts";
@@ -65,8 +66,8 @@ import { findPullRequest, look } from "./probe.ts";
 import { repeat } from "./repeat.ts";
 import { wakeText } from "./wake-text.ts";
 
-/** One row per watch (see the file's head); `kept`: its kept terminal's id (`""`: none). */
-const Rows = monitorPlugin.table("watches", {
+/** One row per watch as 0.1.0 kept it; `kept`: its kept terminal's id (`""`: none). */
+const RowsV1 = monitorPlugin.table("watches", {
 	version: 1,
 	columns: {
 		watch: WatchId,
@@ -95,6 +96,9 @@ const Rows = monitorPlugin.table("watches", {
 	key: ["watch"],
 	indexes: { by_session: ["session", "standing"] },
 });
+
+/** Version 2: whether a followed command runs again once it is lost; an `endsAt` of 0 is no time limit. */
+const Rows = evolveTable(RowsV1, (t) => t.add("restart", bool({ default: false })));
 
 /** A watch as the store keeps it. */
 export type StoredWatch = WatchRow & {
@@ -294,6 +298,9 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			else repeat(live, at, 0);
 		};
 
+		/** The watches whose machine the agents might not use as the last sweep looked. */
+		const refused = new WeakSet<LiveWatch>();
+
 		/** Ends the watches nobody else ends: their time is up, their session archived, the agents' right gone. */
 		const sweep = async (ctx: Ctx<PiRoamPrincipal>): Promise<void> => {
 			const lives = [...running.value.lives.values()].filter((live) => live.row.stands && !live.over);
@@ -304,11 +311,14 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			for (const live of lives) {
 				const { session, machine, endsAt } = live.row;
 				if (!there.has(session)) void live.end("archived");
-				else if (endsAt <= Date.now()) void live.end("expired");
+				else if (endsAt !== NO_LIMIT && endsAt <= Date.now()) void live.end("expired");
 				else {
 					const agents = { kind: "agent", session: sessionOf(session) } as const;
-					if (!machineAvailable(agents, await machineAnswer(things, session, machine, agents, ctx)))
-						void live.end("refused");
+					const available = machineAvailable(agents, await machineAnswer(things, session, machine, agents, ctx));
+					// Twice in a row: a plugin loaded anew may answer nothing for a moment.
+					if (available) refused.delete(live);
+					else if (refused.has(live)) void live.end("refused");
+					else refused.add(live);
 				}
 			}
 		};
@@ -408,7 +418,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					until,
 					every: kind === "follow" ? 0 : (asked.every ?? EVERY_DEFAULT),
 					startedAt: now,
-					endsAt: epochOf(now + hours * 3_600_000),
+					endsAt: epochOf(hours === NO_LIMIT ? NO_LIMIT : now + paced(hours * 3_600_000)),
 					standing: "running",
 					exitCode: -1,
 					kept: "",
@@ -420,6 +430,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					sent: 0,
 					wakes: 0,
 					wokeAt: epochOf(0),
+					restart: kind === "follow" && asked.restart === true,
 				};
 				await self.tx(async (tx) => {
 					let others = 0;
@@ -440,7 +451,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					return null;
 				}
 				if (host.terminals === undefined) throw NOT_KEPT;
-				const kept = await startFollowing(live, host.terminals, command, folder, at);
+				const kept = await startFollowing(live, host.terminals, at);
 				live.row = { ...live.row, kept };
 				await commit(watch, { kept }, ctx);
 				return null;
@@ -535,10 +546,10 @@ function summaryOf({ kind, standing }: StoredWatch): WatchSummary {
 /** A stored row as the store's readers get it. */
 function rowOf(row: StoredWatch): WatchRow {
 	const { watch, session, kind, command, folder, match, until, every } = row;
-	const { startedAt, endsAt, standing, exitCode, wakes, wokeAt, output } = row;
+	const { startedAt, endsAt, standing, exitCode, wakes, wokeAt, restart, output } = row;
 	return {
 		...{ watch, session, kind, command, folder, match, until, every },
-		...{ startedAt, endsAt, standing, exitCode, wakes, wokeAt, output },
+		...{ startedAt, endsAt, standing, exitCode, wakes, wokeAt, restart, output },
 	};
 }
 

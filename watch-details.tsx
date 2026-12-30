@@ -5,6 +5,7 @@ import type { EpochMs, MessagesOf, Translator } from "@earendil-works/pi-roam/v1
 import { ErrorLine, type ThingSettingsProps, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { type ReactNode, useLayoutEffect, useRef } from "react";
 import type { Standing, WatchKind, WatchKindName, WatchState } from "./contract.ts";
+import { NO_LIMIT } from "./limits.ts";
 import { messages } from "./messages.ts";
 import styles from "./monitor.module.css";
 
@@ -69,7 +70,10 @@ export function WatchDetails({ held }: { readonly held: Held }) {
 				<Fact label={t("wakes")}>
 					{watch.wakes === 0 ? "0" : t("wakesLast", watch.wakes, timeOf(watch.wokeAt))}
 				</Fact>
-				{watch.standing === "running" ? <Fact label={t("endsAt")}>{dayOf(watch.endsAt)}</Fact> : null}
+				{watch.standing === "running" ? (
+					<Fact label={t("endsAt")}>{watch.endsAt === NO_LIMIT ? t("noLimit") : dayOf(watch.endsAt)}</Fact>
+				) : null}
+				{watch.restart ? <Fact label={t("afterLoss")}>{t("runsAgain")}</Fact> : null}
 			</dl>
 			<Log label={t("log")} text={sees.log === "" ? t("noLog") : sees.log} />
 			<ErrorLine text={action.error} />

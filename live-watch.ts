@@ -103,6 +103,15 @@ export class LiveWatch {
 		});
 	}
 
+	/** Keeps `kept`, the program just started for it; answers whether the watch ended meanwhile, so that it has to go. */
+	async launched(kept: string): Promise<boolean> {
+		let over = false;
+		await this.#next(async () => {
+			over = !(await this.#commit({ kept })) || this.row.standing !== "running";
+		});
+		return over;
+	}
+
 	/** Tells the agent `told` and changes its row with `change` in one commit; ends the watch when it tells too much. */
 	news(told: Told, change: Partial<StoredWatch> = {}): Promise<void> {
 		if (this.#over) return this.#line;
@@ -113,11 +122,16 @@ export class LiveWatch {
 	}
 
 	/** Ends it as `standing`, with the lines that show why, and tells the agent. Once: a later end does nothing. */
-	end(standing: Standing, lines: readonly string[] = [], change: Partial<StoredWatch> = {}): Promise<void> {
+	end(
+		standing: Standing,
+		lines: readonly string[] = [],
+		change: Partial<StoredWatch> = {},
+		note?: Told["note"],
+	): Promise<void> {
 		if (!this.#letGo()) return this.#line;
 		return this.#next(async () => {
 			const { exitCode = -1 } = change;
-			if (isTold(standing)) await this.#tell(toldOf(lines, { standing, exitCode }), { ...change, standing });
+			if (isTold(standing)) await this.#tell(toldOf(lines, { standing, exitCode, note }), { ...change, standing });
 			else await this.#commit({ ...change, standing, output: this.#log() });
 			await this.#deps.closeProgram(this.row);
 			this.#deps.ended(this.row.watch);
