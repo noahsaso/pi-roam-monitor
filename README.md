@@ -35,6 +35,12 @@ running there is no box.
 
 <img src="docs/1-open.png" width="800" alt="The box above the message field with a monitor opened: its status, command, folder, the pattern it wakes on, how often it woke the agent, when it ends, and its log.">
 
+A real one: the agent that wrote this plugin, waiting for the first CI run of this repository.
+
+<img src="docs/4-ci.png" width="800" alt="The box with the monitor CI on pi-roam-monitor opened. It runs gh run view every 10 seconds until the run is completed; its log shows the Linux job done and the macOS job in progress.">
+
+On a phone:
+
 <img src="docs/3-phone.png" width="300" alt="The same box on a phone.">
 
 A wake-up is a message in the conversation, from **Monitor: <name>**, with the lines that caused it.
