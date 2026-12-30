@@ -43,7 +43,7 @@ On a phone:
 
 <img src="docs/3-phone.png" width="300" alt="The same box on a phone.">
 
-A wake-up is a message in the conversation, from **Monitor: <name>**, with the lines that caused it.
+A wake-up is a message in the conversation, from **Monitor:** and its name, with the lines that caused it.
 
 Each monitor is also a thing in its session: you can open, rename, share and delete it there. Deleting one stops it.
 
