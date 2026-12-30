@@ -30,8 +30,8 @@ It needs Pi Roam 1.12 or newer and has no runtime dependencies. Watching pull re
 ## What you see
 
 While monitors run, a box above the message field lists them. Click one for its status, its command and its log so far,
-which grows as you watch. **Stop** ends it and tells the agent. Click the box's head to hide it: a small button
-beside Send, with the number running, brings it back. Your choice is kept on each device; on a phone it starts hidden.
+which grows as you watch. **Stop** ends it and tells the agent. Click the box's head to fold it into a thin chip with
+the first one's name and how many more run, which brings it back. Your choice is kept on each device; on a phone it starts folded.
 With nothing running there is neither.
 
 <img src="docs/1-open.png" width="800" alt="The box above the message field with a monitor opened: its status, command, folder, the pattern it wakes on, how often it woke the agent, when it ends, and its log.">
@@ -40,9 +40,9 @@ A real one: the agent that wrote this plugin, waiting for the first CI run of th
 
 <img src="docs/4-ci.png" width="800" alt="The box with the monitor CI on pi-roam-monitor opened. It runs gh run view every 10 seconds until the run is completed; its log shows the Linux job done and the macOS job in progress.">
 
-On a phone, hidden, shown, and with one opened:
+On a phone, folded, unfolded, and with one opened:
 
-<img src="docs/3-phone-folded.png" width="260" alt="On a phone the box is folded: a small button with a 2 beside Send."> <img src="docs/3-phone-lines.png" width="260" alt="The box unfolded: two monitors, a line each."> <img src="docs/3-phone-open.png" width="260" alt="One of them opened: its status, command and log.">
+<img src="docs/3-phone-folded.png" width="260" alt="On a phone the box is folded into a chip above the message field: Watching PR acme/app#412, +1 more."> <img src="docs/3-phone-lines.png" width="260" alt="The box unfolded: two monitors, a line each."> <img src="docs/3-phone-open.png" width="260" alt="One of them opened: its status, command and log.">
 
 A wake-up is a message in the conversation, from **Monitor:** and its name, with the lines that caused it.
 

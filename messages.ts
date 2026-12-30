@@ -11,6 +11,8 @@ export const messages = monitorPlugin.messages({
 		boxTitle: "Monitors",
 		active: (count: number) => `${count} active`,
 		fold: "Hide monitors",
+		watching: "Watching",
+		more: (count: number) => `+${count} more`,
 		unfold: (count: number) => `Show monitors, ${count} active`,
 		// How one looks.
 		follow: "Following",
@@ -79,6 +81,8 @@ export const messages = monitorPlugin.messages({
 		boxTitle: "Monitore",
 		active: (count: number) => `${count} aktiv`,
 		fold: "Monitore ausblenden",
+		watching: "Beobachtet",
+		more: (count: number) => `+${count} weitere`,
 		unfold: (count: number) => `Monitore anzeigen, ${count} aktiv`,
 		follow: "Folgt",
 		checking: "Prüft",

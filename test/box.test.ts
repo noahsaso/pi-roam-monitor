@@ -89,13 +89,17 @@ it("lists the running watches above the composer and opens one in place", BROWSE
 		// The answer is written in, letter by letter.
 		await new Promise((resolve) => setTimeout(resolve, SHOTS === undefined ? 0 : 1_500));
 		await shot(b, "2-wake");
-		// On a phone the box starts folded: no height of its own, a button beside Send with how many run.
+		// On a phone the box starts folded: a thin chip with the first one's name and how many more run.
 		await sharp(b, PHONE);
 		await b.wait(`document.querySelector("[data-monitor-box]") === null`);
-		await b.wait(`document.querySelector("[data-composer-field] [data-monitor-unfold]") !== null`);
-		assert.equal(await b.evaluate(`document.querySelector("[data-monitor-unfold]").textContent`), "2");
+		await b.wait(`document.querySelector("[data-monitor-unfold]") !== null`);
+		assert.equal(
+			await b.evaluate(`document.querySelector("[data-monitor-unfold]").textContent`),
+			"WatchingPR acme/app#412+1 more",
+		);
 		await b.settled("[data-composer-field]");
 		await shot(b, "3-phone-folded");
+		assert.ok((await b.box("[data-monitor-unfold]")).height <= 32, "as thin as the subagents' chip");
 		await b.click("[data-monitor-unfold]");
 		await b.wait(`document.querySelectorAll('[data-monitor-line="running"]').length === 2`);
 		assert.equal(await b.evaluate(`document.querySelector("[data-monitor-unfold]")`), null);
@@ -184,6 +188,18 @@ it("names the subagent a watch wakes over the main conversation, and shows a sub
 		assert.equal(own, "Monitors1 activePR acme/app#412Pull request");
 		await b.settled("[data-monitor-log]");
 		await shot(b, "5-subagent");
+		// Folded, it is drawn as the subagents' chip above it.
+		await b.click("[data-monitor-fold]");
+		await b.wait(`document.querySelectorAll("[data-monitor-unfold]").length === 2`);
+		const looks = (await b.evaluate(`["[data-subagents-summary]", "[data-monitor-unfold]"].map((chip) => {
+			const { height, left } = document.querySelector(chip).getBoundingClientRect();
+			const { borderRadius, fontSize, backgroundColor } = getComputedStyle(document.querySelector(chip));
+			return JSON.stringify({ height, left, borderRadius, fontSize, backgroundColor });
+		})`)) as string[];
+		assert.equal(looks[1], looks[0]);
+		await sharp(b, PHONE);
+		await b.wait(`document.querySelector("[data-monitor-unfold]") !== null`);
+		if (SHOTS !== undefined) await b.screenshot("/tmp/chips-phone.png");
 	} finally {
 		undo();
 		await page.close(context);

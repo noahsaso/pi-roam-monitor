@@ -4,8 +4,8 @@
 
 ### Added
 
-- **The box can be hidden whole**: a press on its head leaves a small button beside Send with the number of active
-  monitors, which brings it back. The choice is kept on each device. On a phone the box starts hidden.
+- **The box folds into a thin chip**, drawn as the subagents' one, with the first active monitor's name and how many more run: a press on its head
+  folds it, a press on the chip brings it back. The choice is kept on each device. On a phone the box starts folded.
 
 ### Changed
 

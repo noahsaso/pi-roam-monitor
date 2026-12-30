@@ -1,5 +1,4 @@
-// The monitor plugin on the page: the box above the composer and its button in it
-// (`monitor-box.tsx`), a watch's Settings face (it has no
+// The monitor plugin on the page: the box above the composer (`monitor-box.tsx`), a watch's Settings face (it has no
 // view: opening one shows that), its tools kind's page, its texts.
 
 import { contribute, defineFacet, type InputOf, sessionOf, Translations } from "@earendil-works/pi-roam/v1";
@@ -17,10 +16,10 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
 import type { ComponentEntry } from "@earendil-works/pi-roam/v1/web/kit";
-import { composerPart, entryRenderer } from "@earendil-works/pi-roam/v1/web/transcript";
+import { entryRenderer } from "@earendil-works/pi-roam/v1/web/transcript";
 import { MONITOR_SWITCHES, MonitorToolsKind, WatchKind, Woke } from "./contract.ts";
 import { messages } from "./messages.ts";
-import { MonitorButton, useBoxedComposer } from "./monitor-box.tsx";
+import { useBoxedComposer } from "./monitor-box.tsx";
 import { monitorPlugin } from "./plugin.ts";
 import { DETAILS_READ, WatchDetails } from "./watch-details.tsx";
 import { WokeMessage } from "./woke.tsx";
@@ -35,7 +34,6 @@ export default defineFacet((host, self) => {
 		settings: { component: WatchSettings, read: DETAILS_READ },
 	});
 	entryRenderer(self, Woke, WokeMessage);
-	composerPart(self, { slot: "controls", part: monitorPlugin.id("box"), component: MonitorButton });
 	switchesPage(self, MonitorToolsKind, {
 		makeRow: CheckRow,
 		title: messages.message("toolsTitle"),

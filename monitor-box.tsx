@@ -1,12 +1,13 @@
 // The box above a session's composer: its running watches, one line each (over a subagent's composer that one's own, over
 // the main one all of them, a subagent's with its name), drawn as the conversation's other quiet cards.
 // A press on a line opens that watch in place (`watch-details.tsx`): its status, its command and its log so far; the
-// one open stays when it ends, until it is closed. A press on the head folds the box away whole: a button beside Send
-// with how many run brings it back. In a narrow page it starts folded. Nothing shows while nothing runs.
+// one open stays when it ends, until it is closed. A press on the head folds the box into a thin chip with how many run,
+// which brings it back. In a narrow page it starts folded. Nothing shows while nothing runs.
 //
 // Pi Roam has no place for a part there, so the box comes with the composer: `SessionComposer`'s implementation wrapped,
 // the one found before this plugin's own takes its place.
 
+import { Chip } from "@earendil-works/elanor-react";
 import { oneOf, type SessionId } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import {
@@ -14,8 +15,8 @@ import {
 	Components,
 	componentOf,
 	ErrorLine,
+	ExpandLessIcon,
 	ExpandMoreIcon,
-	MonitoringIcon,
 	plugin,
 	useMessages,
 	useNarrowViewport,
@@ -26,12 +27,7 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import type { ComponentEntry } from "@earendil-works/pi-roam/v1/web/kit";
 import { useSessionAgent } from "@earendil-works/pi-roam/v1/web/sessions";
-import {
-	type ComposerButtonProps,
-	SessionComposer,
-	type SessionComposerProps,
-	WorkingMark,
-} from "@earendil-works/pi-roam/v1/web/transcript";
+import { SessionComposer, type SessionComposerProps, WorkingMark } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type ComponentType, useEffect, useId, useState } from "react";
 import { Watches, type WatchId, WatchKind, type WatchSummary } from "./contract.ts";
 import { messages } from "./messages.ts";
@@ -104,14 +100,16 @@ function useLines(session: SessionId, conversation: ConversationKey): Lines | un
 
 const isRunning = ({ summary }: Line) => summary.standing === "running";
 
-/** The box, while it isn't folded. */
+/** The box, or folded its chip: how many watches run, which brings it back. Nothing while none does. */
 function MonitorBox({ session, conversation }: SessionComposerProps) {
 	const { t } = useMessages(messages);
 	const listed = useLines(session, conversation);
 	const [folded, fold] = useFolded();
 	const [open, setOpen] = useState<WatchId>();
-	if (folded || listed === undefined) return null;
+	if (listed === undefined) return null;
 	const { lines, main } = listed;
+	const active = lines.filter(isRunning);
+	if (folded) return <FoldedBox active={active} onUnfold={() => fold(false)} />;
 	const shown = lines.filter((line) => isRunning(line) || line.watch === open);
 	if (shown.length === 0) return null;
 	return (
@@ -124,7 +122,7 @@ function MonitorBox({ session, conversation }: SessionComposerProps) {
 				type="button"
 			>
 				<span className={styles.title}>{t("boxTitle")}</span>
-				<span className={styles.count}>{t("active", lines.filter(isRunning).length)}</span>
+				<span className={styles.count}>{t("active", active.length)}</span>
 				<ExpandMoreIcon className={styles.chevron} />
 			</button>
 			<ul className={styles.lines}>
@@ -143,30 +141,33 @@ function MonitorBox({ session, conversation }: SessionComposerProps) {
 	);
 }
 
-/** The folded box: a button beside Send with how many watches run, which brings it back. Nothing while none does. */
-export function MonitorButton({ where: { session, conversation } }: ComposerButtonProps) {
-	return session === undefined || conversation === undefined ? null : (
-		<FoldedBox conversation={conversation} session={session} />
-	);
-}
-
-function FoldedBox({ session, conversation }: { readonly session: SessionId; readonly conversation: ConversationKey }) {
+/**
+ * The folded box: a chip under the one that says which subagents work, drawn as that is, so their marks and words line
+ * up: the first of the `active` watches by its name, the others as a number. Nothing while none runs.
+ */
+function FoldedBox({ active, onUnfold }: { readonly active: readonly Line[]; readonly onUnfold: () => void }) {
 	const { t } = useMessages(messages);
-	const listed = useLines(session, conversation);
-	const [folded, fold] = useFolded();
-	const running = listed?.lines.filter(isRunning).length ?? 0;
-	if (!folded || running === 0) return null;
+	const [first, ...others] = active;
+	if (first === undefined) return null;
 	return (
-		<button
-			aria-label={t("unfold", running)}
-			className={styles.folded}
-			data-monitor-unfold=""
-			onClick={() => fold(false)}
-			type="button"
-		>
-			<MonitoringIcon />
-			<span>{running}</span>
-		</button>
+		<div className={styles.foldedLine}>
+			<Chip.Root
+				className={styles.folded}
+				data-monitor-unfold=""
+				render={
+					<button aria-expanded={false} aria-label={t("unfold", active.length)} onClick={onUnfold} type="button" />
+				}
+				variant="soft"
+			>
+				<Chip.Icon>
+					<WorkingMark working />
+				</Chip.Icon>
+				<span>{t("watching")}</span>
+				<span className={styles.foldedName}>{first.name}</span>
+				{others.length === 0 ? null : <span className={styles.foldedMore}>{t("more", others.length)}</span>}
+				<ExpandLessIcon className={styles.chevron} />
+			</Chip.Root>
+		</div>
 	);
 }
 
