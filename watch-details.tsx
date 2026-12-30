@@ -1,0 +1,138 @@
+// One watch opened: how it stands, what it runs and where, what wakes the agent, and its log so far, live. The box above
+// the composer opens it in place; a watch's Settings face shows the same.
+
+import type { EpochMs, MessagesOf, Translator } from "@earendil-works/pi-roam/v1";
+import { ErrorLine, type ThingSettingsProps, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { type ReactNode, useLayoutEffect, useRef } from "react";
+import type { Standing, WatchKind, WatchKindName, WatchState } from "./contract.ts";
+import { messages } from "./messages.ts";
+import styles from "./monitor.module.css";
+
+/** What the details read. */
+export const DETAILS_READ = ["watch", "sees"] as const;
+
+/** The plugin's translator. */
+type T = Translator<typeof messages.namespace, MessagesOf<typeof messages>>;
+
+/** A watch held with what the details read. */
+type Held = ThingSettingsProps<typeof WatchKind, typeof DETAILS_READ>["held"];
+
+/** The details of `held` (see the file's head). */
+export function WatchDetails({ held }: { readonly held: Held }) {
+	const { t } = useMessages(messages);
+	const { watch, sees } = held.data;
+	const edit = held.can.edit;
+	const action = useAction(edit);
+	const looked = sees.lookedAt === 0 ? undefined : t("lookedAt", timeOf(sees.lookedAt));
+	return (
+		<div className={styles.details} data-monitor-details="">
+			<dl className={styles.facts}>
+				<Fact label={t("status")}>
+					<span className={styles.status}>
+						<span>
+							{[
+								standingText(watch, t),
+								...(watch.standing === "running" && looked !== undefined ? [looked] : []),
+							].join(" · ")}
+						</span>
+						{edit === undefined || watch.standing !== "running" ? null : (
+							<button
+								className={styles.stop}
+								data-monitor-stop=""
+								disabled={action.pending}
+								onClick={() => action.run((ctx) => edit.stop({}, ctx))}
+								type="button"
+							>
+								{t("stop")}
+							</button>
+						)}
+					</span>
+				</Fact>
+				<Fact label={t(watch.kind === "pr" ? "pullRequest" : "command")}>
+					<code className={styles.code}>{watch.command}</code>
+				</Fact>
+				{watch.kind === "pr" ? null : (
+					<Fact label={t("folder")}>
+						<code className={styles.code}>{watch.folder}</code>
+					</Fact>
+				)}
+				{watch.match === "" ? null : (
+					<Fact label={t("wakesOn")}>
+						<code className={styles.code}>{watch.match}</code>
+					</Fact>
+				)}
+				{watch.until === "" ? null : (
+					<Fact label={t("endsOn")}>
+						<code className={styles.code}>{watch.until}</code>
+					</Fact>
+				)}
+				<Fact label={t("wakes")}>
+					{watch.wakes === 0 ? "0" : t("wakesLast", watch.wakes, timeOf(watch.wokeAt))}
+				</Fact>
+				{watch.standing === "running" ? <Fact label={t("endsAt")}>{dayOf(watch.endsAt)}</Fact> : null}
+			</dl>
+			<Log label={t("log")} text={sees.log === "" ? t("noLog") : sees.log} />
+			<ErrorLine text={action.error} />
+		</div>
+	);
+}
+
+/** A label and what it names. */
+function Fact({ label, children }: { readonly label: string; readonly children: ReactNode }) {
+	return (
+		<div className={styles.fact}>
+			<dt>{label}</dt>
+			<dd>{children}</dd>
+		</div>
+	);
+}
+
+/** How near its end a log counts as read to the end, in pixels. */
+const AT_END = 24;
+
+/** The log: its end shown, and followed while the reader is there; scrolled up, it stays where it is. */
+function Log({ label, text }: { readonly label: string; readonly text: string }) {
+	const box = useRef<HTMLPreElement>(null);
+	const follows = useRef(true);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: a new text moves the end.
+	useLayoutEffect(() => {
+		const log = box.current;
+		if (log !== null && follows.current) log.scrollTop = log.scrollHeight;
+	}, [text]);
+	return (
+		<pre
+			aria-label={label}
+			className={styles.log}
+			data-monitor-log=""
+			onScroll={({ currentTarget: log }) => {
+				follows.current = log.scrollHeight - log.scrollTop - log.clientHeight < AT_END;
+			}}
+			ref={box}
+			role="log"
+			// biome-ignore lint/a11y/noNoninteractiveTabindex: the keyboard scrolls it.
+			tabIndex={0}
+		>
+			{text}
+		</pre>
+	);
+}
+
+/** How a watch stands, in words. */
+export function standingText({ standing, exitCode }: Pick<WatchState, "standing" | "exitCode">, t: T): string {
+	return standing === "exited" ? t("exited", exitCode) : t(standing satisfies Exclude<Standing, "exited">);
+}
+
+/** How a watch of `kind` looks, in a word or two. */
+export function kindText(kind: WatchKindName, t: T): string {
+	return kind === "check" ? t("checking") : t(kind);
+}
+
+/** Time `at` of the day, in the reader's zone. */
+function timeOf(at: EpochMs): string {
+	return new Date(at).toLocaleTimeString(undefined, { timeStyle: "medium" });
+}
+
+/** Time `at` with its day, to the minute. */
+function dayOf(at: EpochMs): string {
+	return new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
