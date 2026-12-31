@@ -81,12 +81,16 @@ export function serveAgents(host: FacetHost<PiRoamPrincipal>): void {
 					const { thing } = await (await place("make", ctx)).makeThing({ kind: WatchKind.name, name, input }, ctx);
 					// Cast: the thing just made of the kind.
 					const watch = thing as WatchId;
+					// Both the kind's `made` and the list of things may learn of it only after this call: neither is waited for.
+					await store.stands({ watch }, ctx);
 					// Only so many ended ones stay listed: the calling conversation's, and all together.
 					const ended = (await mine(ctx)).filter(({ row }) => row.standing !== "running");
 					const own = ended.filter(({ row }) => row.conversation === (input.conversation ?? ""));
 					const old = new Set([...oldest(own, ENDED_KEPT), ...oldest(ended, SESSION_ENDED_KEPT)]);
 					for (const { row } of old) await remove(row.watch, ctx);
-					return withOutput(watch, input.conversation, ctx);
+					const row = (await store.ofSession({ session: workspace }, ctx)).find((each) => each.watch === watch);
+					if (row === undefined) throw invalid("args", `monitor: watch ${watch} was deleted as it started`);
+					return { ...agentWatch({ row, name }), output: store.seen.value[watch]?.log ?? row.output };
 				},
 				list: async ({ conversation }, ctx) => ({
 					watches: visible(await mine(ctx), conversation).map(agentWatch),
