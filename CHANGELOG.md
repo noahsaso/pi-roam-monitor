@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- Starting a monitor no longer fails with "no watch … here" while the monitor runs. An agent that believed it could start a
+  second one.
+
 ## [0.4.0]
 
 ### Added
